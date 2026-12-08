@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="theme-color" content="#173f38">
+  <title>醫師薪資簿｜瑞恩中醫診所</title>
+  <link rel="icon" href="./assets/star.png">
+  <link rel="stylesheet" href="./payroll.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <nav><div class="frame mast"><a class="brand" href="./"><img alt="" src="./assets/star.png" width="24" height="24">瑞恩中醫診所</a><a href="https://roroo0902.github.io/staff-hours-portal/">員工工時簿 ↗</a></div></nav>
+  <main class="frame">
+    <header class="banner"><div><h1>醫師薪資簿</h1><p>每月薪資、診務與抽成明細</p></div></header>
+    <section id="welcome" class="loginpanel">
+      <div class="seal" aria-hidden="true">薪</div><div><h2>管理者登入</h2><p>請使用持有診所薪資主表的 Google 帳號。</p></div>
+      <button id="signin" disabled>使用 Google 帳號登入</button>
+    </section>
+    <div class="statusline"><p id="status" role="status" aria-live="polite">正在準備登入。</p><button id="retry" hidden>重試連線</button><button id="exit" class="quiet" hidden>登出</button></div>
+    <div id="embedded" hidden>請從 LINE 選單選「使用預設瀏覽器開啟」，再登入查詢。</div>
+    <section id="portal" hidden>
+      <div class="toolbar"><label>醫師<select id="doctor"></select></label><label>月份<select id="month"></select></label><button id="refresh" class="quiet">重新整理</button></div>
+      <div id="record" hidden>
+        <section class="totals"><div class="hero"><span id="netTitle">本月實領</span><strong id="net"></strong><small id="stage"></small></div><dl class="summary"><div><dt>薪資小計</dt><dd id="subtotal"></dd></div><div><dt>補助及其他加項</dt><dd id="extras"></dd></div><div><dt>應付金額</dt><dd id="gross"></dd></div><div><dt>扣款合計</dt><dd id="deductions"></dd></div></dl></section>
+        <dl class="metrics"><div><dt>開診數</dt><dd id="sessions"></dd></div><div><dt>門診人次</dt><dd id="visits"></dd></div><div><dt>協助開單</dt><dd id="assist"></dd></div></dl>
+        <section class="checks"><h2>待核對項目</h2><p id="checkStatus"></p><details id="issueDetails" hidden><summary>查看待核對清單</summary><ul id="issues"></ul></details></section>
+        <section class="details"><div class="sectionTitle"><h2>計薪明細</h2><a id="source" target="_blank" rel="noopener noreferrer">開啟當月試算表 ↗</a></div><div id="groups"></div></section>
+      </div>
+    </section>
+    <noscript>請啟用 JavaScript 以使用 Google 登入。</noscript>
+  </main>
+  <footer class="frame">瑞恩中醫診所<span>醫師薪資查詢</span></footer>
+</body></html>
