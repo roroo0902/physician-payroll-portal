@@ -17,23 +17,52 @@ if(apple||webview){
     ?(apple?'點右下角指南針，或從選單選擇「用 Safari 開啟」。':'請從選單選「使用預設瀏覽器開啟」，再登入 Google。')
     :'若在 App 裡，請點右下角的指南針，用 Safari 開啟。';
 }
-async function copyHome(){
+async function copyHome(info=note,destination=address){
   try{
     await navigator.clipboard.writeText(portal);
-    address.hidden=true;
-    note.textContent=webview?(apple?'已複製，請開啟 Safari 貼上網址。':'已複製，請在預設瀏覽器貼上網址。'):'已複製薪資簿入口網址';
+    destination.hidden=true;
+    info.textContent=info!==note?'已複製。請在私密視窗貼上網址。':webview?(apple?'已複製，請開啟 Safari 貼上網址。':'已複製，請在預設瀏覽器貼上網址。'):'已複製薪資簿入口網址';
   }catch{
-    note.textContent='請長按或選取下方網址複製';
-    address.textContent=portal;
-    address.hidden=false;
+    info.textContent='請長按或選取下方網址複製';
+    destination.textContent=portal;
+    destination.hidden=false;
     const range=document.createRange();
-    range.selectNodeContents(address);
+    range.selectNodeContents(destination);
     const selection=window.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
+    if(selection){selection.removeAllRanges();selection.addRange(range)}
   }
 }
-byId('copy').addEventListener('click',copyHome);
+byId('copy').addEventListener('click',()=>copyHome());
+const rescue=byId('login-help');
+byId('private-window').textContent=apple?'在 Safari 點「更多」→「新增私密標籤頁」。':
+  /Firefox\//i.test(ua)?'在 Firefox 選單開啟「新增隱私視窗」或「隱私分頁」。':
+  /Edg(?:A|iOS)?\//i.test(ua)?'在 Edge 選單開啟 InPrivate 視窗或分頁。':
+  '開啟新的私密視窗。Safari 請選「新增私密標籤頁」。';
+function showHelp(active){
+  document.body.classList.toggle('recovering',active);
+  rescue.hidden=!active;
+  if(active){byId('rescue-note').textContent='';byId('rescue-url').hidden=true;}
+}
+function checkReturn(){
+  // Remember only that this tab just left the entry, never the chosen account or a return URL.
+  const attempted=history.state?.payrollLaunch===true;
+  if(attempted)try{history.replaceState(null,'')}catch{}
+  showHelp(attempted||location.hash==='#login-help');
+}
+for(const link of document.querySelectorAll('#enter,.activation')){
+  link.addEventListener('click',e=>{
+    if(webview||e.defaultPrevented||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+    try{history.replaceState({payrollLaunch:true},'')}catch{}
+  });
+}
+window.addEventListener('pageshow',checkReturn);
+window.addEventListener('hashchange',()=>showHelp(location.hash==='#login-help'));
+byId('rescue-copy').addEventListener('click',()=>copyHome(byId('rescue-note'),byId('rescue-url')));
+byId('hide-help').addEventListener('click',()=>{
+  showHelp(false);
+  if(location.hash==='#login-help')try{history.replaceState(null,'',portal)}catch{}
+  byId('enter').focus();
+});
 if(webview){
   const enter=byId('enter');
   enter.textContent='複製薪資簿網址';

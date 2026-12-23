@@ -11,8 +11,8 @@
   <title>瑞恩中醫診所｜醫師薪資簿</title>
   <link rel="canonical" href="https://roroo0902.github.io/physician-payroll-portal/book/">
   <link rel="icon" type="image/svg+xml" href="seal.svg">
-  <link rel="stylesheet" href="book.css?v=2">
-  <script defer src="home.js?v=2"></script>
+  <link rel="stylesheet" href="book.css?v=3">
+  <script defer src="home.js?v=3"></script>
 </head>
 <body>
   <main>
@@ -30,6 +30,18 @@
           <div><h2 id="welcome">歡迎回來</h2><p>查閱薪資明細與門診紀錄</p></div>
         </div>
         <p id="embedded" hidden></p>
+        <aside id="login-help" aria-labelledby="trouble" hidden>
+          <h3 id="trouble">Google 顯示「無法開啟檔案」？</h3>
+          <p>請複製薪資簿入口，別複製錯誤頁的網址。</p>
+          <ol>
+            <li id="private-window">請開啟瀏覽器的私密視窗。</li>
+            <li>貼上入口網址，只登入這次要使用的 Google 帳號。</li>
+          </ol>
+          <button type="button" id="rescue-copy">複製正確的登入網址</button>
+          <output id="rescue-note" aria-live="polite"></output>
+          <p id="rescue-url" hidden></p>
+          <button type="button" id="hide-help">返回一般登入</button>
+        </aside>
         <a id="enter" class="enter" rel="noreferrer" href="https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fscript.google.com%2Fmacros%2Fs%2FAKfycbxxTdCIaECC2p8-RjHbTsqd3XwbwRiNuwgMh-m8YLkNnODlGn4fAYkRfoVzE1yfpEX6-w%2Fexec%3Fentry%3Dbook">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10V7a6 6 0 0 1 12 0v3M12 15v2"/><rect x="4" y="10" width="16" height="12" rx="3"/></svg>
           進入薪資簿
@@ -43,7 +55,7 @@
           <summary><span>登入說明與疑難排解</span></summary>
           <div class="guide">
             <h3>看到「目前無法開啟這個檔案」</h3>
-            <p>按下方「複製網址」，在 Safari 的「私密瀏覽」或 Edge 的 InPrivate 視窗貼上。只登入這次要使用的帳號。</p>
+            <p>開啟<a href="#login-help">登入協助</a>，複製正確網址。使用私密視窗，只登入這次要使用的帳號。</p>
             <h3>在手機 App 中開啟</h3>
             <p>iPhone 可點右下角的指南針。LINE 請從選單選「使用預設瀏覽器開啟」。</p>
             <h3>醫師及個人 Gmail 管理者</h3>

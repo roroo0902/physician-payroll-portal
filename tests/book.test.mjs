@@ -42,6 +42,18 @@ test('public links lead to one Google deployment and include no user parameters'
   assert(!read('book/home.js').includes('localStorage'));
 });
 
+test('login recovery shares the canonical address, never a Google return URL',()=>{
+  const html = read('book/index.html');
+  const js = read('book/home.js');
+  assert(html.includes('href="#login-help"'));
+  for(const id of ['login-help','rescue-copy','rescue-url','hide-help']) assert(html.includes('id="'+id+'"'));
+  assert(js.includes('link[rel="canonical"]'));
+  assert(js.includes("window.addEventListener('pageshow',checkReturn)"));
+  assert.deepEqual([...js.matchAll(/clipboard\.writeText\(([^)]+)\)/g)].map(m=>m[1]),['portal']);
+  assert.doesNotMatch(js,/location\.(?:search|href\s*[^=])|document\.(?:referrer|cookie)|(?:session|local)Storage|URLSearchParams/);
+  assert.deepEqual([...js.matchAll(/history\.replaceState\(([^,]+),/g)].map(m=>m[1]).filter(x=>x!=='null'),['{payrollLaunch:true}']);
+});
+
 test('only approved presentation assets are public, with a content-addressed UI',()=>{
   const dir = new URL('book/',root);
   const files = readdirSync(dir,{recursive:true,withFileTypes:true}).filter(f=>f.isFile());

@@ -66,6 +66,18 @@ details[open] summary:after{transform:rotate(225deg);margin-top:4px}
 ol{margin:0;padding-left:1.4em}
 #embedded{font-size:14px;background:#f8e0bf;color:#6c2a20;padding:10px;border-radius:10px;margin-bottom:14px}
 .browser-help .intro{margin-bottom:12px}
+#login-help{padding:14px 15px 4px;background:#fff8eb;border:1px solid #ddb77e;border-radius:14px;color:#523e27;font-size:14px;line-height:1.65}
+#trouble{font-size:16px;line-height:1.55;margin:0 0 7px;color:#80301e}
+#login-help ol{margin:6px 0 10px}
+#login-help li+li{margin-top:5px}
+#rescue-copy,#hide-help{width:100%;min-height:44px;font-weight:700;color:#1b5a47}
+#rescue-copy{background:#165842;color:#fff;border-radius:10px;font-size:16px}
+#rescue-note{color:#174638}
+#rescue-url{overflow-wrap:anywhere;color:#6e301e;user-select:all;-webkit-user-select:all}
+.recovering :is(.intro,#embedded,#enter,.hint,.activation,#help,.share,#notice,.copy-text){display:none}
+.recovering .card{padding:12px}
+.recovering footer{margin-top:14px}
+@media(max-width:779px){.recovering .cover{height:clamp(188px,min(92vw,38dvh),395px)}.recovering .scene{object-position:50% 27%}}
 @media(max-width:779px){.browser-help .cover{height:clamp(216px,min(103vw,44dvh),480px)}}
 .share,footer{display:flex;align-items:center;justify-content:center}
 .share{margin:9px 0 1px;gap:8px;color:#fff2d0}

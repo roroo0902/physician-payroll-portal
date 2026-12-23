@@ -6,7 +6,7 @@
 
 分享時請使用「複製網址」或「手機掃碼」。請勿分享驗證中的網頁網址。
 
-iPhone 如在 App 內開啟，請點右下角指南針改用 Safari。也可使用 [LINE 專用連結](https://roroo0902.github.io/physician-payroll-portal/book/?openExternalBrowser=1)。如 Google 顯示「目前無法開啟這個檔案」，請在 Safari 私密瀏覽、Firefox 隱私視窗或 Edge InPrivate 視窗開啟上方入口，只登入這次要使用的帳號。
+iPhone 如在 App 內開啟，請點右下角指南針改用 Safari。也可使用 [LINE 專用連結](https://roroo0902.github.io/physician-payroll-portal/book/?openExternalBrowser=1)。如 Google 顯示「目前無法開啟這個檔案」，請返回薪資簿或點選[登入協助](https://roroo0902.github.io/physician-payroll-portal/book/?openExternalBrowser=1#login-help)，按「複製正確的登入網址」。在 Safari 私密瀏覽、Firefox 隱私視窗或 Edge InPrivate 視窗貼上網址，只登入這次要使用的帳號。
 
 ## [原有月結查詢](https://roroo0902.github.io/physician-payroll-portal/)
 
