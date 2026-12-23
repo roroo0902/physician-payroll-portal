@@ -1,0 +1,6 @@
+book/*.js text eol=lf
+book/*.html text eol=lf
+book/*.css text eol=lf
+book/*.svg text eol=lf
+book/*.webp binary
+book/*.png binary

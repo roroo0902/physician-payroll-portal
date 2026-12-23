@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+  <meta name="theme-color" content="#143f37">
+  <meta name="description" content="瑞恩中醫診所醫師薪資簿。請透過 Google 驗證，查閱自己的薪資明細與門診紀錄。">
+  <title>瑞恩中醫診所｜醫師薪資簿</title>
+  <link rel="canonical" href="https://roroo0902.github.io/physician-payroll-portal/book/">
+  <link rel="icon" type="image/svg+xml" href="seal.svg">
+  <link rel="stylesheet" href="book.css">
+  <script defer src="home.js"></script>
+</head>
+<body>
+  <main>
+    <div class="cover">
+      <img class="scene" fetchpriority="high" alt="" src="scene.webp">
+      <header>
+        <div>瑞恩中醫診所</div>
+        <h1>醫師薪資簿</h1>
+      </header>
+    </div>
+    <div class="content">
+      <section class="card" aria-labelledby="welcome">
+        <div class="intro">
+          <img alt="" width="53" height="53" src="seal.svg">
+          <div><h2 id="welcome">歡迎回來</h2><p>查閱薪資明細與門診紀錄</p></div>
+        </div>
+        <p id="embedded" hidden>請點右上角選單，用 Safari 或 Chrome 開啟，再登入 Google。</p>
+        <a id="enter" class="enter" rel="noreferrer" href="https://script.google.com/macros/s/AKfycbxxTdCIaECC2p8-RjHbTsqd3XwbwRiNuwgMh-m8YLkNnODlGn4fAYkRfoVzE1yfpEX6-w/exec?entry=book">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10V7a6 6 0 0 1 12 0v3M12 15v2"/><rect x="4" y="10" width="16" height="12" rx="3"/></svg>
+          進入薪資簿
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7"/></svg>
+        </a>
+        <p class="hint">進入後，請選「使用個人 Gmail 登入」。</p>
+        <a class="activation" rel="noreferrer" href="https://script.google.com/macros/s/AKfycbxxTdCIaECC2p8-RjHbTsqd3XwbwRiNuwgMh-m8YLkNnODlGn4fAYkRfoVzE1yfpEX6-w/exec?entry=activate">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/></svg>申請啟動信
+        </a>
+        <details>
+          <summary><span>如何登入？</span></summary>
+          <div class="guide">
+            <h3>醫師及個人 Gmail 管理者</h3>
+            <ol>
+              <li>按「進入薪資簿」，選「使用個人 Gmail 登入」。</li>
+              <li>首次使用時，請同意 Google 確認電子郵件。</li>
+              <li>確認顯示的信箱正確，在 5 分鐘內按「繼續登入薪資簿」。</li>
+            </ol>
+            <h3>診所帳號</h3>
+            <p>進入後選「診所帳號登入」。</p>
+            <h3>遇到「無法開啟這個檔案」</h3>
+            <p>用無痕視窗重新開啟，只登入本次要使用的 Google 帳號。</p>
+            <h3>尚無已發布薪資</h3>
+            <p>已成功登入。診所發布後，這裡才會顯示本人的薪資。</p>
+          </div>
+        </details>
+      </section>
+      <div class="share" hidden>
+        <button type="button" id="copy">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M4 16H3V3h13v1"/></svg>複製網址
+        </button>
+        <button type="button" id="showQR">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h2v3h4m0 3h-6v-2m6-5v1"/></svg>手機掃碼
+        </button>
+      </div>
+      <output id="notice" aria-live="polite"></output>
+      <p class="copy-text" hidden></p>
+      <footer>薪資僅供本人及授權管理者查閱<span aria-hidden="true"> · </span><a href="../">月結查詢</a></footer>
+    </div>
+  </main>
+  <dialog id="qr" aria-labelledby="qr-title">
+    <h2 id="qr-title">手機開啟薪資簿</h2>
+    <p>用手機相機掃描，前往登入入口。</p>
+    <img alt="醫師薪資簿入口 QR Code" width="252" height="252" src="entry-qr.png">
+    <a href="entry-qr.png" download="瑞恩中醫-醫師薪資簿.png">下載 QR Code</a>
+    <button id="closeQR" class="enter" type="button">關閉</button>
+  </dialog>
+</body>
+</html>
