@@ -254,6 +254,37 @@ function dutyReview_(schedule,id,ym,prior) {
   if(!personal)return {problem:'請確認班表中有這位醫師'}
   return {personal}
 }
+// Keep the revision basis an ordered list. Both Google bridges preserve arrays.
+// Only the logged-in management view receives per-shift source data.
+function orderReview_(source,id,ym,prior){
+  if(!source||source.ym!==ym){
+    return prior?.orderBasis?{problem:'請確認協助開單來源，原草稿已連結月報'}:null
+  }
+  const basis=source.byId?.[id]
+  if(source.error||!basis)return {problem:source.error||'請確認協助開單的醫師代碼'}
+  const [through,rate,items]=basis,split=[0,0,0]
+  for(const [,shift,n] of items)split[shift]+=n
+  const count=split[0]+split[1]+split[2]
+  return {basis,through,rate,count,split,shifts:items.length,amount:Math.round(count*rate*100)/100,
+    complete:!dutyPending_(ym,through)}
+}
+function orderHold_(source,record){
+  if(!record||record.published)return ''
+  const review=orderReview_(source,record.id,record.ym,record)
+  if(!review)return ''
+  if(review.problem)return review.problem
+  if(!review.complete)return '請先補齊全月協助開單資料，再核對並發布。'
+  if(JSON.stringify(record.orderBasis)!==JSON.stringify(review.basis)||record.orders!==review.count||
+    JSON.stringify(record.items?.[1])!==JSON.stringify(['協助開單',review.count,review.amount,review.rate]))
+    return '資料已變更，請重新核對協助開單並儲存草稿。'
+  return ''
+}
+function repeatsOrders_(lines){
+  return Array.isArray(lines)&&lines.some(line=>{
+    const label=String(line?.[0]||'').normalize('NFKC').replace(/[\s\p{Cf}\p{P}\p{S}\uFE00-\uFE0F]/gu,'')
+    return /協助開單|開單(?:費|抽成|獎金)|^(?:(?:\d+年)?\d+月)?(?:每次)?開單$/.test(label)
+  })
+}
 
 // Markup shared by the live portal and the local demonstration.
 const glyphs={
@@ -323,6 +354,21 @@ function openRoster(){
 function rosterLink(){
  return state.admin&&state.duty?btn('班表與開診費','openRoster()','row'):''
 }
+function orderCard(review){
+ if(!review)return ''
+ if(review.problem)return note(esc(review.problem)+'。請核對總表後重新整理。')
+ const {through,complete,count,rate,amount,split,shifts,basis}=review
+ const [,m,d]=through.split('-').map(Number)
+ const period=m+'/1–'+m+'/'+d
+ const dateLabel='<span class="order-date'+(complete?' complete':'')+'">'+period+' · '+(complete?'全月待核對':'期中試算')+'</span>'
+ const price='<div class="order-cost"><span>'+count+' 人次 × '+dollar(rate)+'</span><b>'+dollar(amount)+'</b></div>'
+ const detail=basis[2].map(([day,j,n])=>row(m+'/'+day+'　'+'早午晚'[j]+'診',n+' 人次')).join('')
+ const more=detail?'<details><summary>逐日明細（'+shifts+' 個時段）</summary>'+detail+'</details>':''
+ const link=state.ordersUrl?'<a href="'+esc(state.ordersUrl)+'" target="_blank" rel="noopener">看診彙總 ↗</a>':''
+ const counts=split.map((n,j)=>'<div>'+'早午晚'[j]+'診 <b>'+n+'</b></div>').join('')
+ return sec('<div class="order-head"><h3>協助開單</h3>'+dateLabel+'</div>'+price+'<div class="order-split">'+counts+'</div>'+
+  (complete?'':'<p>僅計至 '+m+'/'+d+'，補齊全月資料後才能發布。</p>')+link+more,'order-summary')
+}
 function rosterPreview(docs){
  const s=state.duty
  if(!s)return note('請確認醫師班表及代診休診分頁。')+jump('返回管理總覽',10)
@@ -331,7 +377,7 @@ function rosterPreview(docs){
    '<label>試算月份<input type="month" value="'+esc(editorMonth)+'" data-change="if(this.value)editorMonth=this.value;go(page)"></label>')
  const links=state.dutyUrl&&state.changesUrl?'<div class="duty-links"><a href="'+esc(state.dutyUrl)+'" target="_blank" rel="noopener">固定班與生效日 ↗</a><a href="'+esc(state.changesUrl)+'" target="_blank" rel="noopener">代診、休診登記 ↗</a></div>':''
  const hints={error:result.errors.map(esc).join('<br>'),preview:'尚未填生效日。請在「醫師班表」E3 填入日期，這裡先顯示預估節數。',before:'該月早於生效日，保留既有薪資紀錄。',partial:'班表於 '+esc(s.start)+' 生效。僅列生效後班次，需另核對月初的出診，暫不結算全月。',active:'請核對當月的代診與休診。修改表格後請重新整理，確認後再建立薪資草稿。'}
- return ctrl+links+note(hints[result.mode])+(person?dutyTiming(editorMonth)+dutyCalendar(person,'試算出診'):'')+
+ return ctrl+links+orderCard(editorAssist())+note(hints[result.mode])+(person?dutyTiming(editorMonth)+dutyCalendar(person,'試算出診'):'')+
    (result.mode==='active'&&person?btn('核對並輸入薪資','go(12)'):'')+jump('返回管理總覽',10)
 }
 function dutyTiming(month){
@@ -549,19 +595,33 @@ function payload(){
 function editorReview(){
  return dutyReview_(state.duty,id,editorMonth,state.records.find(r=>r.id===id&&r.ym===editorMonth))
 }
+function editorAssist(){
+ return orderReview_(state.assists,id,editorMonth,state.records.find(r=>r.id===id&&r.ym===editorMonth))
+}
 function editorRule(review){
- const r=rulesFor(id,editorMonth)[0]
- return r&&review?.personal?{...r,session:review.personal.fee}:r
+ const r=rulesFor(id,editorMonth)[0],assist=editorAssist()
+ return r&&{...r,session:review?.personal?.fee??r.session,order:assist?.rate??r.order}
 }
 function preview(){
  let out=el('preview')
- const review=editorReview()
+ const review=editorReview(),assist=editorAssist()
+ if(assist?.problem){out.textContent=assist.problem;return}
  if(review?.problem){out.textContent=review.problem;return}
- try{let calc=calc_({...payload(),reason:'試算'},editorRule(review));out.innerHTML=totals(calc)}
+ try{
+   const p=payload()
+   if(assist&&repeatsOrders_(p.lines))throw Error('協助開單已由月報帶入，請移除重複項目。')
+   const calc=calc_({...p,reason:'試算'},editorRule(review))
+   out.innerHTML=(assist&&!assist.complete?note('期中試算含整月預排開診費，協助開單尚未補齊。'):'')+totals(calc)
+ }
  catch(e){out.textContent=e.message}
 }
 function saveDraft(){
- const p=payload(),review=editorReview()
+ const p=payload(),review=editorReview(),assist=editorAssist()
+ if(assist?.problem)return notify(assist.problem)
+ if(assist){
+   if(repeatsOrders_(p.lines))return notify('協助開單已由月報帶入，請移除重複項目。')
+   p.verifiedAssist=JSON.stringify(assist.basis)
+ }
  if(review?.problem)return notify(review.problem)
  if(review){
    if(!el('duty-checked')?.checked)return notify('請先勾選確認本月出診、代診與休診。')
@@ -572,10 +632,19 @@ function saveDraft(){
 }
 function publish(d){
  const r=state.records.find(x=>x.id===d&&x.ym===ym)
+ const hold=orderHold_(state.assists,r)
+ if(hold)return notify(hold)
  const {draft,...data}=r
  const extra={expected:JSON.stringify(data)}
  if(!demo&&el('mail-'+d)?.checked)extra.to=state.accounts[d]
  send('publish',extra,15,d)
+}
+function publicationOptions(r){
+ const hold=orderHold_(state.assists,r)
+ if(hold)return note(esc(hold))
+ const timing=r.duty&&!r.published&&dutyTiming(r.ym)
+ if(timing)return timing
+ return mailOption(r)+(!r.published&&!r.issues.length?btn('發布 '+esc(r.name)+' 薪資',"publish('"+r.id+"')"):'')
 }
 function mailOption(r){
  if(demo)return ''
@@ -598,15 +667,15 @@ function adminPage(n,list,open){
  if(n===12||n===13){
  if(hide)return note('編輯薪資前請先顯示金額。')
  editorMonth=editorMonth||ym
- const r=state.records.find(x=>x.id===id&&x.ym===editorMonth),check=editorReview(),rule=editorRule(check)
+ const r=state.records.find(x=>x.id===id&&x.ym===editorMonth),check=editorReview(),rule=editorRule(check),assist=editorAssist()
  const fixed=state.duty&&(!state.duty.start||editorMonth>=state.duty.start.slice(0,7))
  const control=sec('<label>醫師'+who+'</label><label>適用月份<input type="month" value="'+editorMonth+'" data-change="if(this.value)editorMonth=this.value;go(page)"></label>')
- if(n===13)return control+sec(h('每月薪資條件')+(fixed?readonly('session','每節開診費（全體統一）',state.duty.fee):field('session','每診費用',rule?.session))+field('order','每次協助開單',rule?.order)+field('insurance','個人健保',rule?.insurance))+note('生效月起套用於新試算，不改動歷史版本。')+btn('儲存新版本',"send('rule',{session:num('session'),order:num('order'),insurance:num('insurance')},13,selectedDoctor(),editorMonth)")+jump('薪資輸入',12)+sec(h('歷史設定')+state.rules.filter(x=>x.id===id).reverse().map(x=>row(date(x.ym),'每診 '+dollar(x.session)+'／開單 '+dollar(x.order)+'／健保 '+dollar(x.insurance))).join(''))
+ if(n===13)return control+orderCard(assist)+sec(h('每月薪資條件')+(fixed?readonly('session','每節開診費（全體統一）',state.duty.fee):field('session','每診費用',rule?.session))+(assist?readonly('order','每次協助開單（月報）',assist.rate??''):field('order','每次協助開單',rule?.order))+field('insurance','個人健保',rule?.insurance))+note('生效月起套用於新試算，不改動歷史版本。')+(!assist?.problem?btn('儲存新版本',"send('rule',{session:num('session'),order:num('order'),insurance:num('insurance')},13,selectedDoctor(),editorMonth)"):'')+jump('薪資輸入',12)+sec(h('歷史設定')+state.rules.filter(x=>x.id===id).reverse().map(x=>row(date(x.ym),'每診 '+dollar(x.session)+'／開單 '+dollar(x.order)+'／健保 '+dollar(x.insurance))).join(''))
  let adj=r?.items.find(x=>x[0]==='其他加減項')?.[2]||0
  let lines=r&&!r.source?r.items.slice(2).filter(x=>x[0]!=='其他加減項'):[]
- return control+jump('醫師薪資參數',13)+verifyRoster(check)+(rule?note('套用 '+date(rule.ym)+' 設定，開診 '+dollar(rule.session)+'、開單 '+dollar(rule.order)+'、健保 '+dollar(rule.insurance)):note('請先設定這位醫師的開單單價與個人健保。'))+(r?sec(h('原紀錄')+totals(r)+(r.source?note('重新建稿僅帶入人次，請逐項核對原始資料並補齊其他費用。'):'')+'<details><summary>原始明細</summary>'+details(r)+'</details>'):'')+'<div data-input="preview()">'+sec(h('開診與門診人次')+[['visits','開診次數'],['orders','協助開單'],['internal','純內科'],['injury','針傷科'],['both','內針科']].map(([k,t])=>k==='visits'&&check?readonly(k,'班表出診節數',check.personal?.count??''):field(k,t,r?.[k]??0)).join(''))+sec(h('門診、自費及加減項')+'<p>逐項填入名稱、數量和抽成單價。扣款以負單價輸入。</p><div id="lines">'+lines.map(x=>entry([x[0],x[1],x[3]])).join('')+'</div>'+btn('新增項目',"el('lines').insertAdjacentHTML('beforeend',entry());preview()",'btn white')+field('adjust','其他加減項',adj)+'<textarea id="reason" placeholder="核對依據或修訂原因（必填）" maxlength="300"></textarea><div id="preview"></div>')+'</div>'+(check?.problem?note('請先核對班表，完成後才能儲存草稿。'):btn('儲存草稿','saveDraft()'))
+ return control+jump('醫師薪資參數',13)+orderCard(assist)+verifyRoster(check)+(assist?.problem?'':rule?note('套用 '+date(rule.ym)+' 設定，開診 '+dollar(rule.session)+'、開單 '+dollar(rule.order)+'、健保 '+dollar(rule.insurance)):note(assist?'開單次數與單價已由月報帶入。請先在醫師薪資參數輸入個人健保。':'請先設定這位醫師的開單單價與個人健保。'))+(r?sec(h('原紀錄')+totals(r)+(r.source?note('重新建稿僅帶入人次，請逐項核對原始資料並補齊其他費用。'):'')+'<details><summary>原始明細</summary>'+details(r)+'</details>'):'')+'<div data-input="preview()">'+sec(h('開診與門診人次')+[['visits','開診次數'],['orders','協助開單'],['internal','純內科'],['injury','針傷科'],['both','內針科']].map(([k,t])=>k==='visits'&&check?readonly(k,'班表出診節數',check.personal?.count??''):k==='orders'&&assist?readonly(k,'協助開單人次（月報）',assist.count??''):field(k,t,r?.[k]??0)).join(''))+sec(h('門診、自費及加減項')+'<p>逐項填入名稱、數量和抽成單價。扣款以負單價輸入。</p><div id="lines">'+lines.map(x=>entry([x[0],x[1],x[3]])).join('')+'</div>'+btn('新增項目',"el('lines').insertAdjacentHTML('beforeend',entry());preview()",'btn white')+field('adjust','其他加減項',adj)+'<textarea id="reason" placeholder="核對依據或修訂原因（必填）" maxlength="300"></textarea><div id="preview"></div>')+'</div>'+(assist?.problem?note('請先核對協助開單，完成後才能儲存草稿。'):check?.problem?note('請先核對班表，完成後才能儲存草稿。'):btn('儲存草稿','saveDraft()'))
  }
- if(n===14||n===15)return picker()+jump(n===14?'前往發布管理':'前往薪資核對',n===14?15:14)+list.map(r=>sec(jumpDoc(r)+totals(r)+(r.issues.length?note(hide?'請顯示金額查看差異':r.issues.map(esc).join('<br>')):'')+(open.some(q=>q.id===r.id&&q.ym===r.ym)?jump('先處理未結案提問',16):n===15?r.duty&&!r.published&&dutyTiming(r.ym)?dutyTiming(r.ym):mailOption(r)+(!r.published&&!r.issues.length?btn('發布 '+esc(r.name)+' 薪資',"publish('"+r.id+"')"):''):'')+(n===14?btn('檢視與修訂',"choose('"+r.id+"',ym,11)",'row'):''))).join('')
+ if(n===14||n===15)return picker()+jump(n===14?'前往發布管理':'前往薪資核對',n===14?15:14)+list.map(r=>sec(jumpDoc(r)+totals(r)+(r.issues.length?note(hide?'請顯示金額查看差異':r.issues.map(esc).join('<br>')):'')+(open.some(q=>q.id===r.id&&q.ym===r.ym)?jump('先處理未結案提問',16):n===15?publicationOptions(r):'')+(n===14?btn('檢視與修訂',"choose('"+r.id+"',ym,11)",'row'):''))).join('')
  if(n===17&&!demo)return manageAccounts(docs)
  if(n===17)return sec(h('管理者')+esc(state.user)+jump('醫師薪資參數',13)+jump('發布管理',15)+jump('薪資提問',16)+jump('異動紀錄',18)+(state.sheet?'<a href="'+state.sheet+'" target="_blank" rel="noopener">開啟月薪資料 ↗</a>':''))+note('僅登記本人診所帳號。儲存後可查閱該醫師歷次已發布薪資。清空並儲存即可停用。')+docs.map(([d,name])=>sec(h(esc(name)+'　'+d)+field('email'+d,'登入帳號',state.accounts[d]||'','email')+btn('儲存帳號',"send('account',{email:val('email"+d+"')},17,'"+d+"')"))).join('')
  if(n===18)return select([['all','所有醫師'],...docs],mode,'mode=this.value;go(18)')+state.log.filter(x=>mode==='all'||x.id===mode).reverse().map(x=>sec(row(verbs[x.op],esc(state.names[x.id])+'　'+date(x.ym))+'<p>#'+x.rev+'　'+esc(x.at)+'<br>'+esc(x.by)+' '+dollar(x.net)+'</p>')).join('')+(state.log.length?'':note('尚無異動'))

@@ -270,6 +270,30 @@ section.duty-wrap {padding:0;overflow:hidden;--inset:clamp(9px,3.5vw,18px)}
 .duty-links a {flex:1;text-align:center;background:var(--paper);border:1px solid var(--edge);border-radius:12px;font-size:14px;padding:10px 2px;font-weight:650}
 label.duty-verify {padding:12px;background:#eef6eb;border:1px solid #bdceb2;border-radius:12px;font-size:15px;cursor:pointer}
 input[readonly] {background:#f2eddf;color:#375447;font-weight:650}
+section.order-summary {padding:14px clamp(12px,4vw,18px) 10px;border-color:#bfcebc;background:#fcfdf7}
+.order-head,.order-cost,.order-split {display:flex;align-items:center;justify-content:space-between;gap:6px}
+.order-head,.order-cost {flex-wrap:wrap}
+.order-head h3 {margin:0;color:var(--jade);font-size:17px;line-height:1.45}
+.order-date {font:600 13px/1.55 var(--ui);border-radius:6px;background:#faebca;color:#714308;padding:3px 7px}
+.order-date.complete {color:#0e543f;background:#e0efe5}
+.order-cost {margin:10px 0 11px;font:600 16px/1.45 var(--ui)}
+.order-cost b {color:var(--jade);font-size:25px;font-variant-numeric:tabular-nums}
+.order-split {color:#445349;background:#eaf2e8;border-radius:8px;padding:8px 0;gap:0}
+.order-split div {flex:1;text-align:center;font-size:14px;white-space:nowrap}
+.order-split div+div {border-left:1px solid #c3d8c6}
+.order-split b {font-size:16px;color:#164d3c}
+.order-summary p {margin:10px 0 2px;font-size:14px;line-height:1.55;color:#674416}
+.order-summary summary,.order-summary a {font-size:14px;font-weight:650;color:var(--jade);line-height:1.45}
+.order-summary details {margin:0;padding:0;border:0}
+.order-summary summary {padding:10px 0;min-height:42px}
+.order-summary a {float:right;padding:10px 0;text-decoration:underline;text-underline-offset:3px}
+.order-summary:after {content:'';display:block;clear:both}
+@media (max-width:350px){
+ section.order-summary {padding:12px}
+ .order-split div {font-size:13px}
+ .order-head h3 {font-size:16px}
+ .order-date {font-size:12px}
+}
 @media (max-width:375px) {
  .duty-day {padding:3px 2px 4px}
  .duty-chip {font-size:12px;gap:1px;padding:3px 4px}
