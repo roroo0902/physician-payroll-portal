@@ -11,8 +11,8 @@
   <title>瑞恩中醫診所｜醫師薪資簿</title>
   <link rel="canonical" href="https://roroo0902.github.io/physician-payroll-portal/book/">
   <link rel="icon" type="image/svg+xml" href="seal.svg">
-  <link rel="stylesheet" href="book.css?v=3">
-  <script defer src="home.js?v=3"></script>
+  <link rel="stylesheet" href="book.css?v=4">
+  <script defer src="home.js?v=4"></script>
 </head>
 <body>
   <main>
@@ -32,42 +32,39 @@
         <p id="embedded" hidden></p>
         <aside id="login-help" aria-labelledby="trouble" hidden>
           <h3 id="trouble">Google 顯示「無法開啟檔案」？</h3>
-          <p>請複製薪資簿入口，別複製錯誤頁的網址。</p>
-          <ol>
-            <li id="private-window">請開啟瀏覽器的私密視窗。</li>
-            <li>貼上入口網址，只登入這次要使用的 Google 帳號。</li>
-          </ol>
+          <p>請改用新版登入，直接選擇已登記的 Google 帳號。</p>
+          <p id="browser-tip">可使用一般瀏覽器，無須先登出其他帳號。</p>
+          <a id="rescue-enter" class="enter" rel="noreferrer" href="signin/">使用新版登入</a>
           <button type="button" id="rescue-copy">複製正確的登入網址</button>
           <output id="rescue-note" aria-live="polite"></output>
           <p id="rescue-url" hidden></p>
           <button type="button" id="hide-help">返回一般登入</button>
         </aside>
-        <a id="enter" class="enter" rel="noreferrer" href="https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fscript.google.com%2Fmacros%2Fs%2FAKfycbxxTdCIaECC2p8-RjHbTsqd3XwbwRiNuwgMh-m8YLkNnODlGn4fAYkRfoVzE1yfpEX6-w%2Fexec%3Fentry%3Dbook">
+        <a id="enter" class="enter" rel="noreferrer" href="signin/">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10V7a6 6 0 0 1 12 0v3M12 15v2"/><rect x="4" y="10" width="16" height="12" rx="3"/></svg>
           進入薪資簿
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7"/></svg>
         </a>
-        <p class="hint">先選已登記的 Google 帳號，再依身分登入。</p>
+        <p class="hint">可直接選擇已登記的 Gmail，無須登出其他帳號。</p>
         <a class="activation" rel="noreferrer" href="https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fscript.google.com%2Fmacros%2Fs%2FAKfycbxxTdCIaECC2p8-RjHbTsqd3XwbwRiNuwgMh-m8YLkNnODlGn4fAYkRfoVzE1yfpEX6-w%2Fexec%3Fentry%3Dactivate">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/></svg>申請啟動信
         </a>
         <details id="help">
           <summary><span>登入說明與疑難排解</span></summary>
           <div class="guide">
+            <h3>用 Google 登入</h3>
+            <p>按「進入薪資簿」後，點「使用 Google 帳戶登入」。在帳戶清單選擇已登記的 Gmail 或診所帳號。首次使用時，Google 會請你確認基本資料與電子郵件。</p>
+            <h3>切換帳號</h3>
+            <p>在薪資簿內按「登出」，再按「重新登入」。即使按鈕顯示上次使用的帳號，仍可點選其他帳號。</p>
             <h3>看到「目前無法開啟這個檔案」</h3>
-            <p>開啟<a href="#login-help">登入協助</a>，複製正確網址。使用私密視窗，只登入這次要使用的帳號。</p>
+            <p>回到<a href="#login-help">登入協助</a>，改用新版入口。無需開啟私密瀏覽。</p>
             <h3>在手機 App 中開啟</h3>
             <p>iPhone 可點右下角的指南針。LINE 請從選單選「使用預設瀏覽器開啟」。</p>
-            <h3>醫師及個人 Gmail 管理者</h3>
-            <ol>
-              <li>按「進入薪資簿」，選擇已登記的 Gmail，再按「使用個人 Gmail 登入」。</li>
-              <li>首次使用時，請同意 Google 確認電子郵件。</li>
-              <li>確認顯示的信箱正確，在 5 分鐘內按「繼續登入薪資簿」。</li>
-            </ol>
-            <h3>診所帳號</h3>
-            <p>進入後選「診所帳號登入」。</p>
+            <h3>需要啟動信嗎？</h3>
+            <p>已登記 Gmail 可直接登入。申請啟動信不會新增帳號。</p>
             <h3>尚無已發布薪資</h3>
             <p>已成功登入。診所發布後，這裡才會顯示本人的薪資。</p>
+            <a id="legacy" class="legacy" rel="noreferrer" href="https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fscript.google.com%2Fmacros%2Fs%2FAKfycbxxTdCIaECC2p8-RjHbTsqd3XwbwRiNuwgMh-m8YLkNnODlGn4fAYkRfoVzE1yfpEX6-w%2Fexec%3Fentry%3Dbook">改用原版登入</a>
           </div>
         </details>
       </section>

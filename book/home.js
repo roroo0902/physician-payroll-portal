@@ -21,7 +21,7 @@ async function copyHome(info=note,destination=address){
   try{
     await navigator.clipboard.writeText(portal);
     destination.hidden=true;
-    info.textContent=info!==note?'已複製。請在私密視窗貼上網址。':webview?(apple?'已複製，請開啟 Safari 貼上網址。':'已複製，請在預設瀏覽器貼上網址。'):'已複製薪資簿入口網址';
+    info.textContent=webview||info!==note?(apple?'已複製，請開啟 Safari 貼上網址。':'已複製，請在預設瀏覽器貼上網址。'):'已複製薪資簿入口網址';
   }catch{
     info.textContent='請長按或選取下方網址複製';
     destination.textContent=portal;
@@ -34,10 +34,8 @@ async function copyHome(info=note,destination=address){
 }
 byId('copy').addEventListener('click',()=>copyHome());
 const rescue=byId('login-help');
-byId('private-window').textContent=apple?'在 Safari 點「更多」→「新增私密標籤頁」。':
-  /Firefox\//i.test(ua)?'在 Firefox 選單開啟「新增隱私視窗」或「隱私分頁」。':
-  /Edg(?:A|iOS)?\//i.test(ua)?'在 Edge 選單開啟 InPrivate 視窗或分頁。':
-  '開啟新的私密視窗。Safari 請選「新增私密標籤頁」。';
+const browser=apple?'Safari':/Firefox\//i.test(ua)?'Firefox':/Edg(?:A|iOS)?\//i.test(ua)?'Edge':'瀏覽器';
+byId('browser-tip').textContent=webview?banner.textContent:'在 '+browser+' 的一般分頁即可登入，無須登出其他帳號。';
 function showHelp(active){
   document.body.classList.toggle('recovering',active);
   rescue.hidden=!active;
@@ -49,7 +47,7 @@ function checkReturn(){
   if(attempted)try{history.replaceState(null,'')}catch{}
   showHelp(attempted||location.hash==='#login-help');
 }
-for(const link of document.querySelectorAll('#enter,.activation')){
+for(const link of document.querySelectorAll('#legacy,.activation')){
   link.addEventListener('click',e=>{
     if(webview||e.defaultPrevented||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
     try{history.replaceState({payrollLaunch:true},'')}catch{}
@@ -74,8 +72,10 @@ if(webview){
     note.scrollIntoView({block:'center'});
   });
   enter.addEventListener('keydown',e=>{if(e.key===' '){e.preventDefault();enter.click()}});
-  document.querySelector('.hint').textContent=apple?'也可以複製網址，貼到 Safari 私密瀏覽。':'貼到瀏覽器後，選擇已登記的 Google 帳號。';
+  document.querySelector('.hint').textContent=apple?'也可以複製網址，貼到 Safari 的一般分頁。':'貼到瀏覽器後，選擇已登記的 Google 帳號。';
   document.querySelector('.activation').hidden=true;
+  byId('legacy').hidden=true;
+  byId('rescue-enter').hidden=true;
 }
 byId('showQR').addEventListener('click',()=>{
   if(typeof qr.showModal==='function')qr.showModal();

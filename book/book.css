@@ -68,10 +68,12 @@ ol{margin:0;padding-left:1.4em}
 .browser-help .intro{margin-bottom:12px}
 #login-help{padding:14px 15px 4px;background:#fff8eb;border:1px solid #ddb77e;border-radius:14px;color:#523e27;font-size:14px;line-height:1.65}
 #trouble{font-size:16px;line-height:1.55;margin:0 0 7px;color:#80301e}
-#login-help ol{margin:6px 0 10px}
-#login-help li+li{margin-top:5px}
+#browser-tip{margin:6px 0 14px}
+#rescue-enter{min-height:46px;font-size:16px}
+.legacy{display:flex;justify-content:center;align-items:center;min-height:44px;border-top:1px dashed #d5ae74;margin-top:14px}
 #rescue-copy,#hide-help{width:100%;min-height:44px;font-weight:700;color:#1b5a47}
-#rescue-copy{background:#165842;color:#fff;border-radius:10px;font-size:16px}
+#rescue-copy{margin-top:10px;border:1px solid #b58958;border-radius:10px;font-size:15px}
+#rescue-enter[hidden]+#rescue-copy{background:#165842;color:#fff}
 #rescue-note{color:#174638}
 #rescue-url{overflow-wrap:anywhere;color:#6e301e;user-select:all;-webkit-user-select:all}
 .recovering :is(.intro,#embedded,#enter,.hint,.activation,#help,.share,#notice,.copy-text){display:none}

@@ -34,6 +34,12 @@ test('public links lead to one Google deployment and include no user parameters'
     assert.deepEqual([...u.searchParams.keys()],['entry']);
   }
   assert.deepEqual(targets.map(u=>u.searchParams.get('entry')).sort(),['activate','book']);
+  for(const id of ['enter','rescue-enter']){
+    const tag=html.match(new RegExp('<a id="'+id+'"[^>]*>'))?.[0]||'';
+    assert(tag.includes('href="signin/"'),'Account picker not selected for '+id);
+  }
+  assert(html.includes('id="legacy"'));
+  assert(!html.includes('只登入這次要使用的 Google 帳號'));
   assert(html.includes('rel="canonical" href="'+page+'"'));
   assert.match(html,/name="referrer" content="no-referrer"/);
   assert.match(html,/href="\.\.\/"/);
