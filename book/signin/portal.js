@@ -364,7 +364,7 @@ function orderCard(review){
  const price='<div class="order-cost"><span>'+count+' 人次 × '+dollar(rate)+'</span><b>'+dollar(amount)+'</b></div>'
  const detail=basis[2].map(([day,j,n])=>row(m+'/'+day+'　'+'早午晚'[j]+'診',n+' 人次')).join('')
  const more=detail?'<details><summary>逐日明細（'+shifts+' 個時段）</summary>'+detail+'</details>':''
- const link=state.ordersUrl?'<a href="'+esc(state.ordersUrl)+'" target="_blank" rel="noopener">看診彙總 ↗</a>':''
+ const link=basis[3]==='月結試算'?'<span>全月試算 第 '+basis[4]+' 版</span>':state.ordersUrl?'<a href="'+esc(state.ordersUrl)+'" target="_blank" rel="noopener">看診彙總 ↗</a>':''
  const counts=split.map((n,j)=>'<div>'+'早午晚'[j]+'診 <b>'+n+'</b></div>').join('')
  return sec('<div class="order-head"><h3>協助開單</h3>'+dateLabel+'</div>'+price+'<div class="order-split">'+counts+'</div>'+
   (complete?'':'<p>僅計至 '+m+'/'+d+'，補齊全月資料後才能發布。</p>')+link+more,'order-summary')
@@ -714,8 +714,65 @@ function payload(){
 function editorReview(){
  return dutyReview_(state.duty,id,editorMonth,state.records.find(r=>r.id===id&&r.ym===editorMonth))
 }
+function monthSource(m){
+ const f=state.monthly?.[m]
+ return f?.byId?f:state.assists
+}
+function payrollHold(r){
+ const reason=orderHold_(monthSource(r.ym),r)
+ if(reason&&(r.orderBasis?.[3]==='月結試算'||state.monthly?.[r.ym]?.byId))return '全月試算已更新或尚待核對。請重新核對班表與月結試算，帶入最新資料並儲存草稿。'
+ return reason
+}
+function latestIntake(){
+ return state?.admin&&state.monthly?state.monthly[Object.keys(state.monthly).sort().pop()]:null
+}
+function intakeSummary(){
+ if(!state?.admin||!state.monthly)return ''
+ const last=latestIntake()
+ const link='<a class="row" href="../month-end/" target="_blank" rel="noopener noreferrer">行政月結　上傳報表與試算 ↗</a>'
+ if(!last)return sec(link)
+ const status=date(last.ym)+'　'+esc(last.status)+' 第 '+last.rev+' 版'
+ return sec(link+note(status+'，截至 '+esc(last.through)+'。'+(last.pay?'請依序核對各醫師的薪資。':last.status==='待核對'?'請先核對班表與計薪項目，再重新試算。':'月底請重新匯出整月資料。'))+
+  (last.pay&&!hide?btn('核對全月試算','openFullMonth()','btn white'):''))
+}
+function openFullMonth(){
+ const last=latestIntake()
+ if(!last?.pay||hide)return
+ if(!last.pay[id])id=Object.keys(last.pay)[0]
+ editorMonth=last.ym
+ go(12)
+}
+function monthlyPay(){
+ return state?.admin?state.monthly?.[editorMonth]?.pay?.[id]:null
+}
+function monthlyCard(r){
+ const m=state.monthly?.[editorMonth],v=monthlyPay()
+ if(!m)return ''
+ if(!v)return note('行政月結　'+esc(m.status)+'，截至 '+esc(m.through)+'。'+(m.status==='期中試算'?'全月報表核對完成後才會帶入看診及醫令抽成。':'請先核對名冊、班別及單價，再到行政月結重新試算。'))
+ const basis='全月試算　第 '+m.rev+' 版'
+ const tip=r?'原有資料已保留。如需更新請重新帶入，再核對自訂項目。':'已帶入三類人次、看診抽成、醫令與倒扣。開診費和開單費各計一次。'
+ return sec(h(basis)+row('未扣健保及其他款項',dollar(v.gross))+note(tip+' 健保、補貼與其他加減項請另核對。')+btn('重新帶入全月試算','refillMonth()','btn white'))
+}
+function refillMonth(){
+ const v=monthlyPay()
+ if(!v||page!==12||hide||!el('lines'))return
+ if(!window.confirm('重新帶入 '+state.names[id]+' '+date(editorMonth)+' 的全月試算？會替換畫面中的三類人次及項目明細，包括自訂列。其他加減項和備註會保留，尚未儲存草稿。'))return
+ for(const k of ['internal','injury','both'])el(k).value=v[k]
+ el('lines').innerHTML=v.lines.map(entry).join('')
+ if(el('duty-checked'))el('duty-checked').checked=false
+ preview()
+}
+function intakeWarning(p){
+ const v=monthlyPay()
+ if(!v)return ''
+ const missing=v.internal!==p.internal||v.injury!==p.injury||v.both!==p.both||v.lines.some(line=>{
+  const match=p.lines.filter(l=>l[0]===line[0])
+  return match.length!==1||match[0][1]!==line[1]||match[0][2]!==line[2]
+ })
+ return missing?'輸入內容與月結試算不同。請重新帶入全月試算。若原報表有誤，請先在行政月結更正。':''
+}
 function editorAssist(){
- return orderReview_(state.assists,id,editorMonth,state.records.find(r=>r.id===id&&r.ym===editorMonth))
+ return orderReview_(monthSource(editorMonth),id,editorMonth,state.records.find(r=>r.id===id&&r.ym===editorMonth))
 }
 function editorRule(review){
  const r=rulesFor(id,editorMonth)[0],assist=editorAssist()
@@ -728,6 +785,8 @@ function preview(){
  if(review?.problem){out.textContent=review.problem;return}
  try{
    const p=payload()
+   const warning=intakeWarning(p)
+   if(warning)throw Error(warning)
    if(assist&&repeatsOrders_(p.lines))throw Error('協助開單已由月報帶入，請移除重複項目。')
    const calc=calc_({...p,reason:'試算'},editorRule(review))
    out.innerHTML=(assist&&!assist.complete?note('期中試算含整月預排開診費，協助開單尚未補齊。'):'')+totals(calc)
@@ -736,6 +795,8 @@ function preview(){
 }
 function saveDraft(){
  const p=payload(),review=editorReview(),assist=editorAssist()
+ const warning=intakeWarning(p)
+ if(warning)return notify(warning)
  if(assist?.problem)return notify(assist.problem)
  if(assist){
    if(repeatsOrders_(p.lines))return notify('協助開單已由月報帶入，請移除重複項目。')
@@ -751,7 +812,7 @@ function saveDraft(){
 }
 function publish(d){
  const r=state.records.find(x=>x.id===d&&x.ym===ym)
- const hold=orderHold_(state.assists,r)
+ const hold=payrollHold(r)
  if(hold)return notify(hold)
  const {draft,...data}=r
  const extra={expected:JSON.stringify(data)}
@@ -759,7 +820,7 @@ function publish(d){
  send('publish',extra,15,d)
 }
 function publicationOptions(r){
- const hold=orderHold_(state.assists,r)
+ const hold=payrollHold(r)
  if(hold)return note(esc(hold))
  const timing=r.duty&&!r.published&&dutyTiming(r.ym)
  if(timing)return timing
@@ -782,7 +843,7 @@ function adminPage(n,list,open){
  const docs=Object.entries(state.names),who=select(docs,id,'switchDoctor(this.value)')
  const jumpDoc=doctorRow
  if(n===20)return rosterPreview(docs)
- if(n===10)return picker()+sec(payTotal('本月實領合計',tally(list,'net'))+list.length+' 位醫師　'+tally(list,'visits')+' 診　'+tally(list,'total')+' 人次','green')+rosterLink()+sec(h('醫師薪資（含未發布）')+list.map(jumpDoc).join(''))+sec(btn('待核對 '+list.filter(r=>r.issues.length).length+' 筆','pendingReview()','row')+jump('薪資提問 '+open.length+' 則待回覆',16)+jump('發布管理',15))+btn('建立下月薪資',"editorMonth=new Date(Date.UTC(+ym.slice(0,4),+ym.slice(5),1)).toISOString().slice(0,7);go(12)")
+ if(n===10)return picker()+sec(payTotal('本月實領合計',tally(list,'net'))+list.length+' 位醫師　'+tally(list,'visits')+' 診　'+tally(list,'total')+' 人次','green')+intakeSummary()+rosterLink()+sec(h('醫師薪資（含未發布）')+list.map(jumpDoc).join(''))+sec(btn('待核對 '+list.filter(r=>r.issues.length).length+' 筆','pendingReview()','row')+jump('薪資提問 '+open.length+' 則待回覆',16)+jump('發布管理',15))+btn('建立下月薪資',"editorMonth=new Date(Date.UTC(+ym.slice(0,4),+ym.slice(5),1)).toISOString().slice(0,7);go(12)")
  if(n===12||n===13){
  if(hide)return note('編輯薪資前請先顯示金額。')
  editorMonth=editorMonth||ym
@@ -791,8 +852,9 @@ function adminPage(n,list,open){
  const control=sec('<label>醫師'+who+'</label><label>適用月份<input type="month" value="'+editorMonth+'" data-change="if(this.value)editorMonth=this.value;go(page)"></label>')
  if(n===13)return control+orderCard(assist)+sec(h('每月薪資條件')+(fixed?readonly('session','每節開診費（全體統一）',state.duty.fee):field('session','每診費用',rule?.session))+(assist?readonly('order','每次協助開單（月報）',assist.rate??''):field('order','每次協助開單',rule?.order))+field('insurance','個人健保',rule?.insurance))+note('生效月起套用於新試算，不改動歷史版本。')+(!assist?.problem?btn('儲存新版本',"send('rule',{session:num('session'),order:num('order'),insurance:num('insurance')},13,selectedDoctor(),editorMonth)"):'')+jump('薪資輸入',12)+sec(h('歷史設定')+state.rules.filter(x=>x.id===id).reverse().map(x=>row(date(x.ym),'每診 '+dollar(x.session)+'／開單 '+dollar(x.order)+'／健保 '+dollar(x.insurance))).join(''))
  let adj=r?.items.find(x=>x[0]==='其他加減項')?.[2]||0
- let lines=r&&!r.source?r.items.slice(2).filter(x=>x[0]!=='其他加減項'):[]
- return control+jump('醫師薪資參數',13)+orderCard(assist)+verifyRoster(check)+(assist?.problem?'':rule?note('套用 '+date(rule.ym)+' 設定，開診 '+dollar(rule.session)+'、開單 '+dollar(rule.order)+'、健保 '+dollar(rule.insurance)):note(assist?'開單次數與單價已由月報帶入。請先在醫師薪資參數輸入個人健保。':'請先設定這位醫師的開單單價與個人健保。'))+(r?sec(h('原紀錄')+totals(r)+(r.source?note('重新建稿僅帶入人次，請逐項核對原始資料並補齊其他費用。'):'')+'<details><summary>原始明細</summary>'+details(r)+'</details>'):'')+'<div data-input="preview()">'+sec(h('開診與門診人次')+[['visits','開診次數'],['orders','協助開單'],['internal','純內科'],['injury','針傷科'],['both','內針科']].map(([k,t])=>k==='visits'&&check?readonly(k,'班表出診節數',check.personal?.count??''):k==='orders'&&assist?readonly(k,'協助開單人次（月報）',assist.count??''):field(k,t,r?.[k]??0)).join(''))+sec(h('門診、自費及加減項')+'<p>逐項填入名稱、數量和抽成單價。扣款以負單價輸入。</p><div id="lines">'+lines.map(x=>entry([x[0],x[1],x[3]])).join('')+'</div>'+btn('新增項目',"el('lines').insertAdjacentHTML('beforeend',entry());preview()",'btn white')+field('adjust','其他加減項',adj)+'<textarea id="reason" placeholder="核對依據或修訂原因（必填）" maxlength="300"></textarea><div id="preview"></div>')+'</div>'+(assist?.problem?note('請先核對協助開單，完成後才能儲存草稿。'):check?.problem?note('請先核對班表，完成後才能儲存草稿。'):btn('儲存草稿','saveDraft()'))
+ const intake=r?null:monthlyPay()
+ let lines=r&&!r.source?r.items.slice(2).filter(x=>x[0]!=='其他加減項'):(intake?.lines||[]).map(l=>[l[0],l[1],0,l[2]])
+ return control+monthlyCard(r)+jump('醫師薪資參數',13)+orderCard(assist)+verifyRoster(check)+(assist?.problem?'':rule?note('套用 '+date(rule.ym)+' 設定，開診 '+dollar(rule.session)+'、開單 '+dollar(rule.order)+'、健保 '+dollar(rule.insurance)):note(assist?'開單次數與單價已由月報帶入。請先在醫師薪資參數輸入個人健保。':'請先設定這位醫師的開單單價與個人健保。'))+(r?sec(h('原紀錄')+totals(r)+(r.source?note('重新建稿僅帶入人次，請逐項核對原始資料並補齊其他費用。'):'')+'<details><summary>原始明細</summary>'+details(r)+'</details>'):'')+'<div data-input="preview()">'+sec(h('開診與門診人次')+[['visits','開診次數'],['orders','協助開單'],['internal','純內科'],['injury','針傷科'],['both','內針科']].map(([k,t])=>k==='visits'&&check?readonly(k,'班表出診節數',check.personal?.count??''):k==='orders'&&assist?readonly(k,'協助開單人次（月報）',assist.count??''):field(k,t,r?.[k]??intake?.[k]??0)).join(''))+sec(h('門診、自費及加減項')+'<p>逐項填入名稱、數量和抽成單價。扣款以負單價輸入。</p><div id="lines">'+lines.map(x=>entry([x[0],x[1],x[3]])).join('')+'</div>'+btn('新增項目',"el('lines').insertAdjacentHTML('beforeend',entry());preview()",'btn white')+field('adjust','其他加減項',adj)+'<textarea id="reason" placeholder="核對依據或修訂原因（必填）" maxlength="300"></textarea><div id="preview"></div>')+'</div>'+(assist?.problem?note('請先核對協助開單，完成後才能儲存草稿。'):check?.problem?note('請先核對班表，完成後才能儲存草稿。'):btn('儲存草稿','saveDraft()'))
  }
  if(n===14||n===15)return reviewList(n,list,open)
  if(n===17&&!demo)return manageAccounts(docs)
@@ -821,6 +883,8 @@ function clickUI(name,b){
  case 'filterReview()':return filterReview()
  case 'pendingReview()':return pendingReview()
  case 'openRoster()':return openRoster()
+ case 'openFullMonth()':return openFullMonth()
+ case 'refillMonth()':return refillMonth()
  case 'toggleMask()':return toggleMask()
  case 'call()':return call()
  case 'logout()':return logout()

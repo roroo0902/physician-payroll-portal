@@ -221,9 +221,15 @@
     const stamp = file.match(/(?:^|[_\s])(\d{3,4})(\d{2})(\d{2})(?!\d)/);
     if (stamp) {
       const date = dateKey(...stamp.slice(1));
-      check(date.slice(0, 7) === ym, "檔名月份與薪資月份不一致");
-      if (r.through) check(date === r.through, "檔名日期與報表截止日不一致");
-      if (r.key === "monthly") r.monthStamp = date;
+      const following = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5), 1)).toISOString().slice(0, 7);
+      if (date.slice(0, 7) === following) {
+        check(!r.through || r.through === ym + "-" + daysOf(ym), "檔名為次月日期，表內截止日須為薪資月最後一天");
+        r.exportStamp = date;
+      } else {
+        check(date.slice(0, 7) === ym, "檔名月份與薪資月份不一致");
+        if (r.through) check(date === r.through, "檔名日期與報表截止日不一致");
+        if (r.key === "monthly") r.monthStamp = date;
+      }
     }
     return r;
   }

@@ -116,6 +116,7 @@
   var check = (b, m) => {
     if (!b) fail(m);
   };
+  var daysOf = (ym2) => new Date(Date.UTC(+ym2.slice(0, 4), +ym2.slice(5), 0)).getUTCDate();
   function collect(reports, ym2, people) {
     const keys = /* @__PURE__ */ new Map(), med = /* @__PURE__ */ new Map(), names = Object.values(people);
     check(names.length > 0 && new Set(names).size === names.length, "請核對醫師名冊");
@@ -134,6 +135,7 @@
     for (const k of ["schedule", "monthly", ...shifts]) check(keys.has(k), "缺少" + labels[k]);
     const through = keys.get("am").through;
     check(reports.every((r) => !r.through || r.through === through), "各時段與醫令清單的期間不同，請統一截止日");
+    check(!reports.some((r) => r.exportStamp) || through === ym2 + "-" + daysOf(ym2), "次月匯出的檔案只供全月試算，請核對截止日");
     const monthly = keys.get("monthly");
     check(!monthly.monthStamp || monthly.monthStamp === through, "就診月報檔名與其他報表截止日不同");
     const doctors = Object.entries(people).map(([id2, name]) => {
@@ -241,7 +243,7 @@
   }
   function job(data) {
     return new Promise((yes, no) => {
-      const w = worker || (worker = new Worker("reader.js?v=656919f5279a"));
+      const w = worker || (worker = new Worker("reader.js?v=720b55860f65"));
       function finish() {
         clearTimeout(timer);
         abortJob = null;
@@ -305,13 +307,15 @@
     const people = Object.entries(info.people), size = people.length + 5, ready = files.size === size, med = Array.from(files.values()).filter((f) => f.key === "med");
     const periods = Array.from(new Set(Array.from(files.values()).map((f) => f.through || f.monthStamp).filter(Boolean)));
     const [yy, mm] = ym.split("-").map(Number), end = new Date(Date.UTC(yy, mm, 0)).getUTCDate(), mark = String(yy - 1911) + ym.slice(5) + end;
+    const following = Array.from(files.values()).some((f) => f.exportStamp);
     const mismatch = periods.length > 1, through = periods[0];
+    const cutoffIssue = following && through && through !== ym + "-" + end;
     const list = section("01", "門診時刻表", "核對整月實際排班", entry("schedule", "全院班表", "DRSCH_" + mark + ".ods")) + section("02", "就診月報", "按日及班別區分初診、複診", entry("monthly", "全部醫師", "month_" + mark + ".xls")) + section("03", "卡序與科別", "早、午、晚各一份", shifts.map((k) => entry(k, labels[k], "全部醫師_" + mark + labels[k] + ".xls")).join("")) + section("04", "醫令清單", "含小計與總計，每人一份", people.map(([id2, name]) => entry("med-" + id2, name, "MedRep1_" + mark + name + ".xls")).join("")) + serviceTiers();
     const header = '<div class="drop" id="drop"><span class="uploadIcon">' + upload + '</span><div class="grow"><b>拖曳報表到這裡</b><small>支援 XLS、ODS、XLSX，每份限 5 MB。可分批加入。</small></div><button class="solid" data-act="pick">一次選取全部檔案</button></div><input type="file" id="allFiles" multiple hidden ' + accept + '><input type="file" id="oneFile" hidden ' + accept + ">";
     const missing = ["schedule", "monthly", ...shifts].filter((k) => !files.has(k)).map((k) => labels[k]);
     const names = people.filter(([id2]) => !files.has("med-" + id2)).map(([, name]) => name);
     if (names.length) missing.push("醫令清單（" + names.join("、") + "）");
-    const right = '<aside><section class="panel status"><div class="count"><h2>報表進度</h2><strong>' + files.size + " / " + size + '</strong></div><progress value="' + files.size + '" max="' + size + '"></progress><dl><dt>統計起日</dt><dd>' + ym + "-01</dd><dt>截止日</dt><dd>" + esc(mismatch ? "日期不一致" : through || "待讀取") + "</dd><dt>醫令清單</dt><dd>" + med.length + " / " + people.length + " 人</dd></dl>" + (mismatch ? '<p class="warning">報表的截止日不同，請核對 ' + esc(periods.join("、")) + "。</p>" : ready ? '<p class="ready">' + (through?.endsWith("-" + end) ? "已收齊全月報表，請核對最後一診。" : "期中資料僅供試算，月底請換用全月報表。") + "</p>" : '<div class="missing"><b>尚缺資料</b><p>' + esc(missing.join("、")) + "</p></div>") + '<button class="solid full" data-act="preview" ' + (!ready || mismatch ? "disabled" : "") + ">開始試算" + caret + "</button>" + (files.size ? '<button class="clear" data-act="reset">清空本次選檔</button>' : "") + "</section>" + currentHistory() + '<details class="tips" open><summary>匯出前核對</summary><p>從當月 1 日起算，三份卡序與醫令清單的截止日須一致。月報須包含全院總計。</p><p>卡序檔名請標明早診、午診或晚診，或分別點選對應欄位。若有自費傷科，請備妥級距與抽成比例。</p><p>原始檔留在本機。系統只送出計薪所需的彙總數量和班別資料。</p></details></aside>';
+    const right = '<aside><section class="panel status"><div class="count"><h2>報表進度</h2><strong>' + files.size + " / " + size + '</strong></div><progress value="' + files.size + '" max="' + size + '"></progress><dl><dt>統計起日</dt><dd>' + ym + "-01</dd><dt>截止日</dt><dd>" + esc(mismatch ? "日期不一致" : through || "待讀取") + "</dd><dt>醫令清單</dt><dd>" + med.length + " / " + people.length + " 人</dd></dl>" + (mismatch ? '<p class="warning">報表的截止日不同，請核對 ' + esc(periods.join("、")) + "。</p>" : ready ? '<p class="ready">' + (through?.endsWith("-" + end) ? "已收齊全月報表，請核對最後一診。" : "期中資料僅供試算，月底請換用全月報表。") + "</p>" : '<div class="missing"><b>尚缺資料</b><p>' + esc(missing.join("、")) + "</p></div>") + (following ? '<p class="' + (cutoffIssue ? "warning" : "note") + '">有檔名標示次月匯出日期。請確認是 ' + ym + " 的全月報表，統計須到 " + end + " 日。</p>" : "") + '<button class="solid full" data-act="preview" ' + (!ready || mismatch || cutoffIssue ? "disabled" : "") + ">開始試算" + caret + "</button>" + (files.size ? '<button class="clear" data-act="reset">清空本次選檔</button>' : "") + "</section>" + currentHistory() + '<details class="tips" open><summary>匯出前核對</summary><p>從當月 1 日起算，三份卡序與醫令清單的截止日須一致。月報須包含全院總計。</p><p>卡序檔名請標明早診、午診或晚診，或分別點選對應欄位。若有自費傷科，請備妥級距與抽成比例。</p><p>原始檔留在本機。系統只送出計薪所需的彙總數量和班別資料。</p></details></aside>';
     shell('<div class="workspace"><div class="panel upload">' + header + list + "</div>" + right + "</div>");
     const drop = $("drop");
     ["dragenter", "dragover"].forEach((name) => drop.addEventListener(name, (e) => {
@@ -387,7 +391,7 @@
     const warnings = r.warnings.length ? '<section class="warning"><b>請先核對</b><ul>' + r.warnings.map((t2) => "<li>" + esc(t2) + "</li>").join("") + "</ul>可存為待核對紀錄，請勿作為正式薪資。</section>" : "";
     const metrics = [["開診節數", t.sessions, "節"], ["實際看診", t.real, "人次"], ["協助開單", t.assists, "人次"], ["醫令筆數", t.n, "筆"]];
     const status = '<section class="reportTop"><div><span class="chip">' + tag + "</span><small>" + r.ym + "-01 至 " + r.through + "</small><h2>" + dollars(t.gross) + ' <span>元</span></h2><small>未扣健保及其他個人款項</small></div><div class="metrics">' + metrics.map(([k, v, u]) => "<span>" + k + "<strong>" + n(v) + " <small>" + u + "</small></strong></span>").join("") + "</div></section>";
-    const save = stage === 1 ? '<div class="saveBox"><label><input type="checkbox" id="confirm"><span>已核對統計期間、人次、計薪數量與金額。' + (!r.complete ? "這批僅存為期中試算。" : "本次僅儲存試算。") + (r.previous ? "同月資料會另存第 " + (r.previous + 1) + " 版。" : "") + '</span></label><button class="solid" data-act="save" disabled>儲存至試算表</button></div>' : '<div class="next"><b>後續作業</b><p>' + (!r.complete ? "月底最後一診結束後，請重新匯出全月報表，再試算及儲存。" : "請在薪資簿逐人核對健保和其他加扣款，再建立草稿。開診、開單金額請勿重複列入。") + '</p><a href="../signin/">前往薪資簿</a></div>';
+    const save = stage === 1 ? '<div class="saveBox"><label><input type="checkbox" id="confirm"><span>已核對統計期間、人次、計薪數量與金額。' + (!r.complete ? "這批僅存為期中試算。" : "本次僅儲存試算。") + (r.previous ? "同月資料會另存第 " + (r.previous + 1) + " 版。" : "") + '</span></label><button class="solid" data-act="save" disabled>儲存至試算表</button></div>' : '<div class="next"><b>後續作業</b><p>' + (!r.complete ? "月底最後一診結束後，請重新匯出全月報表，再試算及儲存。" : r.warnings.length ? "請先修正待核對項目，再重新匯入全月報表。" : "登入薪資簿管理總覽，選「核對全月試算」。切換醫師確認人次與抽成，逐位核對健保、其他加扣款與出診後再存草稿。若薪資簿已開啟，請先重新整理。") + '</p><a href="../signin/">前往薪資簿</a></div>';
     shell(welcome + status + warnings + '<section class="panel results"><div class="subheading"><div><h2>醫師試算彙總</h2><p>點選姓名核對個別項目。金額單位為新臺幣。</p></div><div class="actions">' + back + '<button data-act="download">下載 Excel</button></div></div>' + table + '<div class="balance">卡序合計 ' + n(t.raw) + "　−　協助開單 " + n(t.assists) + "　＝　實看 " + n(t.real) + " 人次　<span>差額 " + n(t.raw - t.assists - t.real) + '</span></div></section><section class="panel" id="details"></section>' + save);
     displayDetail();
     window.scrollTo(0, 0);
