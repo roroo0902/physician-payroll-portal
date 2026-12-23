@@ -153,6 +153,53 @@
     return { ym: ym2, through, doctors };
   }
 
+  // web/totals.mjs
+  function checkedTrial(report2, month, people, batch2) {
+    const ok = (condition) => {
+      if (!condition) throw Error("試算的金額或人次未能核對，請重新讀取報表。");
+    };
+    const count = (n2) => Number.isSafeInteger(n2) && n2 >= 0;
+    const cents = (n2) => Math.round(n2 * 100);
+    const money = (n2) => Number.isFinite(n2) && Number.isSafeInteger(cents(n2)) && n2 === cents(n2) / 100;
+    const sum = (values) => values.reduce((s, n2) => s + n2, 0);
+    const r = report2;
+    ok(r?.ym === month && /^20\d\d-(0[1-9]|1[0-2])$/.test(month) && typeof r.through === "string" && r.through.startsWith(month + "-") && /^20\d\d-\d\d-\d\d$/.test(r.through));
+    const days = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).getUTCDate(), end = +r.through.slice(-2);
+    ok(end > 0 && end <= days && r.complete === (end === days) && Array.isArray(r.warnings) && Array.isArray(r.rows) && r.rows.length && r.rows.length <= 32 && r.total);
+    const ids = /* @__PURE__ */ new Set();
+    const qty = ["sessions", "raw", "real", "assists", "first", "later", "internal", "injury", "both", "unfilled", "n"];
+    const prices = ["sessionPay", "assistPay", "basic", "gain", "loss", "gross"];
+    if (batch2) ok(batch2.ym === month && r.through === batch2.through && r.rows.length === batch2.doctors.length && r.rows.length === Object.keys(people).length);
+    for (const a of r.rows) {
+      ok(/^D\d+$/.test(a.id) && !ids.has(a.id) && typeof a.name === "string" && a.name.trim() && a.name === people[a.id]);
+      ids.add(a.id);
+      ok(qty.every((k) => count(a[k])) && prices.every((k) => money(a[k])) && a.gross >= 0);
+      ok(a.raw === a.real + a.assists && a.first + a.later === a.raw && a.internal + a.both + a.injury === a.real);
+      ok(Array.isArray(a.lines) && a.lines.length === 30 && a.lines.every((l, i) => Array.isArray(l) && count(l[1]) && money(l[3]) && (i === 28 || money(l[2]) && cents(l[1] * l[2]) === cents(l[3]))));
+      const group = (from, to) => sum(a.lines.slice(from, to).map((l) => cents(l[3])));
+      ok(a.lines[0][1] === a.sessions && a.lines[1][1] === a.assists && a.lines[0][3] === a.sessionPay && a.lines[1][3] === a.assistPay);
+      ok(sum(a.lines.slice(2, 17).map((l) => l[1])) === a.real && group(2, 17) === cents(a.basic) && group(18, 30) === cents(a.gain) && a.lines[17][3] === a.loss && group(0, 30) === cents(a.gross));
+      if (batch2) {
+        const d = batch2.doctors.find((v) => v.id === a.id);
+        ok(d && d.n === a.n && sum(d.pairs.flat()) === a.raw && sum(d.cards.map((c) => c[20])) === a.raw);
+        let sessions = 0, real = 0;
+        for (let i = 0; i < end; i++) for (let s = 0; s < 3; s++) {
+          const n2 = d.pairs[i][s * 2] + d.pairs[i][s * 2 + 1];
+          if (n2 && d.schedule[i].includes("ABC"[s])) {
+            sessions++;
+            real += n2;
+          }
+        }
+        ok(a.sessions === sessions && a.real === real && JSON.stringify(a.tiers) === JSON.stringify(d.tiers));
+        const self2 = a.tiers || [];
+        ok(sum(self2.map((v) => v[0])) === a.lines[28][1] && cents(sum(self2.map(([n2, share], k) => n2 * [1200, 1800, 2e3][k] * share / 100))) === cents(a.lines[28][3]));
+      }
+    }
+    for (const k of qty) ok(count(r.total[k]) && sum(r.rows.map((a) => a[k])) === r.total[k]);
+    for (const k of prices) ok(money(r.total[k]) && sum(r.rows.map((a) => cents(a[k]))) === cents(r.total[k]));
+    return r;
+  }
+
   // web/close.mjs
   var $ = (id2) => document.getElementById(id2);
   var content = $("content");
@@ -181,6 +228,9 @@
   var doctor = 0;
   var files = /* @__PURE__ */ new Map();
   var tiers = /* @__PURE__ */ new Map();
+  var automatic = true;
+  var updated = false;
+  var unverified = false;
   function showError(m) {
     notice.textContent = m;
     notice.hidden = !m;
@@ -211,6 +261,7 @@
     files.clear();
     tiers.clear();
     stage = doctor = 0;
+    updated = unverified = false;
   }
   function logout(msg = "已登出，這個分頁的檔案和試算資料已清除。") {
     active = false;
@@ -302,6 +353,9 @@
     return out;
   }
   var accept = 'accept=".xls,.ods,.xlsx"';
+  function updateHelp() {
+    return automatic ? "資料收齊並通過核對後，自動儲存試算。只有管理者看得到，不會發布或寄信。" : "只做預覽。核對完成後，請自行儲存試算。";
+  }
   function renderFiles() {
     stage = 0;
     const people = Object.entries(info.people), size = people.length + 5, ready = files.size === size, med = Array.from(files.values()).filter((f) => f.key === "med");
@@ -311,11 +365,11 @@
     const mismatch = periods.length > 1, through = periods[0];
     const cutoffIssue = following && through && through !== ym + "-" + end;
     const list = section("01", "門診時刻表", "核對整月實際排班", entry("schedule", "全院班表", "DRSCH_" + mark + ".ods")) + section("02", "就診月報", "按日及班別區分初診、複診", entry("monthly", "全部醫師", "month_" + mark + ".xls")) + section("03", "卡序與科別", "早、午、晚各一份", shifts.map((k) => entry(k, labels[k], "全部醫師_" + mark + labels[k] + ".xls")).join("")) + section("04", "醫令清單", "含小計與總計，每人一份", people.map(([id2, name]) => entry("med-" + id2, name, "MedRep1_" + mark + name + ".xls")).join("")) + serviceTiers();
-    const header = '<div class="drop" id="drop"><span class="uploadIcon">' + upload + '</span><div class="grow"><b>拖曳報表到這裡</b><small>支援 XLS、ODS、XLSX，每份限 5 MB。可分批加入。</small></div><button class="solid" data-act="pick">一次選取全部檔案</button></div><input type="file" id="allFiles" multiple hidden ' + accept + '><input type="file" id="oneFile" hidden ' + accept + ">";
+    const header = '<label class="auto-update"><input type="checkbox" id="automatic" ' + (automatic ? "checked" : "") + '><span><b>上傳後自動更新薪資總覽</b><small id="auto-help">' + updateHelp() + '</small></span></label><div class="drop" id="drop"><span class="uploadIcon">' + upload + '</span><div class="grow"><b>拖曳報表到這裡</b><small>支援 XLS、ODS、XLSX，每份限 5 MB。可分批加入。</small></div><button class="solid" data-act="pick">一次選取全部檔案</button></div><input type="file" id="allFiles" multiple hidden ' + accept + '><input type="file" id="oneFile" hidden ' + accept + ">";
     const missing = ["schedule", "monthly", ...shifts].filter((k) => !files.has(k)).map((k) => labels[k]);
     const names = people.filter(([id2]) => !files.has("med-" + id2)).map(([, name]) => name);
     if (names.length) missing.push("醫令清單（" + names.join("、") + "）");
-    const right = '<aside id="progress" tabindex="-1"><section class="panel status"><div class="count"><h2>報表進度</h2><strong>' + files.size + " / " + size + '</strong></div><progress value="' + files.size + '" max="' + size + '"></progress><dl><dt>統計起日</dt><dd>' + ym + "-01</dd><dt>截止日</dt><dd>" + esc(mismatch ? "日期不一致" : through || "待讀取") + "</dd><dt>醫令清單</dt><dd>" + med.length + " / " + people.length + " 人</dd></dl>" + (mismatch ? '<p class="warning">報表的截止日不同，請核對 ' + esc(periods.join("、")) + "。</p>" : ready ? '<p class="ready">' + (through?.endsWith("-" + end) ? "已收齊全月報表，請核對最後一診。" : "期中資料僅供試算，月底請換用全月報表。") + "</p>" : '<div class="missing"><b>尚缺資料</b><p>' + esc(missing.join("、")) + "</p></div>") + (following ? '<p class="' + (cutoffIssue ? "warning" : "note") + '">有檔名標示次月匯出日期。請確認是 ' + ym + " 的全月報表，統計須到 " + end + " 日。</p>" : "") + '<button class="solid full" data-act="preview" ' + (!ready || mismatch || cutoffIssue ? "disabled" : "") + ">開始試算" + caret + "</button>" + (files.size ? '<button class="clear" data-act="reset">清空本次選檔</button>' : "") + "</section>" + currentHistory() + '<details class="tips"><summary>匯出前核對</summary><p>從當月 1 日起算，三份卡序與醫令清單的截止日須一致。月報須包含全院總計。</p><p>卡序檔名請標明早診、午診或晚診，或分別點選對應欄位。若有自費傷科，請備妥級距與抽成比例。</p><p>原始檔留在本機。系統只送出計薪所需的彙總數量和班別資料。</p></details></aside>';
+    const right = '<aside id="progress" tabindex="-1"><section class="panel status"><div class="count"><h2>報表進度</h2><strong>' + files.size + " / " + size + '</strong></div><progress value="' + files.size + '" max="' + size + '"></progress><dl><dt>統計起日</dt><dd>' + ym + "-01</dd><dt>截止日</dt><dd>" + esc(mismatch ? "日期不一致" : through || "待讀取") + "</dd><dt>醫令清單</dt><dd>" + med.length + " / " + people.length + " 人</dd></dl>" + (mismatch ? '<p class="warning">報表的截止日不同，請核對 ' + esc(periods.join("、")) + "。</p>" : ready ? '<p class="ready">' + (through?.endsWith("-" + end) ? "已收齊全月報表，請核對最後一診。" : "期中資料僅供試算，月底請換用全月報表。") + "</p>" : '<div class="missing"><b>尚缺資料</b><p>' + esc(missing.join("、")) + "</p></div>") + (following ? '<p class="' + (cutoffIssue ? "warning" : "note") + '">有檔名標示次月匯出日期。請確認是 ' + ym + " 的全月報表，統計須到 " + end + " 日。</p>" : "") + (ready && tiers.size ? '<p class="note">請先填妥自費傷科人次及比例，再按下方按鈕。</p>' : "") + '<button class="solid full" data-act="preview" ' + (!ready || mismatch || cutoffIssue ? "disabled" : "") + ">" + (automatic ? "核對並更新試算" : "開始試算") + caret + "</button>" + (files.size ? '<button class="clear" data-act="reset">清空本次選檔</button>' : "") + "</section>" + currentHistory() + '<details class="tips"><summary>匯出前核對</summary><p>從當月 1 日起算，三份卡序與醫令清單的截止日須一致。月報須包含全院總計。</p><p>卡序檔名請標明早診、午診或晚診，或分別點選對應欄位。若有自費傷科，請備妥級距與抽成比例。</p><p>原始檔留在本機。系統只送出計薪所需的彙總數量和班別資料。</p></details></aside>';
     const mobileProgress = '<button type="button" class="to-progress" data-act="to-progress">已選 ' + files.size + " / " + size + " 份　" + (ready ? "前往核對進度" : "查看缺少的報表") + caret + "</button>";
     shell('<div class="workspace"><div class="panel upload">' + header + mobileProgress + list + "</div>" + right + "</div>");
     const drop = $("drop");
@@ -359,19 +413,78 @@
       for (const key of picked) tiers.delete(key);
       files = next;
       batch = report = pending = null;
+      updated = unverified = false;
       renderFiles();
+      const start = content.querySelector('[data-act="preview"]');
+      if (automatic && !start.disabled && !tiers.size) {
+        work("報表已收齊，正在核對各醫師的人次與金額…");
+        await preview();
+      } else if (automatic && !start.disabled) {
+        content.querySelector(".tiers")?.scrollIntoView({ block: "center" });
+      }
     });
   }
   async function preview() {
     const b = collect([...files.values()], ym, info.people);
     for (const row of b.doctors) if (tiers.has("med-" + row.id)) row.tiers = tiers.get("med-" + row.id).map((v) => v.map((x) => x === "" ? 0 : Number(x)));
-    const result = await request("preview", { batch: b });
+    const result = checkedTrial(await request("preview", { batch: b }), ym, info.people, b);
+    if (!Number.isSafeInteger(result.previous) || result.previous < 0 || result.previous !== (result.latest?.rev || 0) || !/^[a-f0-9]{64}$/.test(result.digest) || typeof result.same !== "boolean") throw Error("試算版次不明，請重新核對本月紀錄。");
+    if (result.latest?.through > result.through) throw Error("這批截止日早於已存試算，已保留原版。請使用最新的整批報表。");
+    if (result.same && (!result.latest || result.latest.gross !== result.total.gross || result.latest.through !== result.through)) throw Error("試算紀錄有變動，請重新讀取。");
     batch = b;
     report = result;
     pending = null;
     doctor = 0;
+    updated = unverified = false;
     stage = result.same ? 2 : 1;
-    if (result.latest) info.latest = result.latest;
+    info.latest = result.latest;
+    if (result.same) {
+      batch = null;
+      signalUpdate();
+    } else if (automatic && !result.warnings.length) return saveReport(true);
+    renderReport();
+  }
+  function signalUpdate() {
+    try {
+      const c = new BroadcastChannel("physician-payroll-month-refresh");
+      c.postMessage("refresh");
+      c.close();
+    } catch {
+    }
+  }
+  async function saveReport(auto) {
+    if (!active || !batch || !report || report.history || report.same || unverified) return;
+    const expected = checkedTrial(report, ym, info.people, batch);
+    if (auto ? !automatic || expected.warnings.length : !$("confirm")?.checked) return;
+    work("核對完成，正在儲存試算並更新管理者總覽…");
+    const args = { batch, digest: expected.digest, previous: expected.previous, confirmed: true };
+    let result, failure;
+    try {
+      result = await request("save", args);
+    } catch (e) {
+      if (!active) return;
+      failure = e;
+    }
+    if (!active) return;
+    work("正在回讀試算，確認每位醫師的金額…");
+    try {
+      const saved = checkedTrial(await request("history"), ym, info.people, batch);
+      const same = !!result?.same, rev = expected.previous + 1, m = saved.latest;
+      if (!saved.history || !m || !same && m.rev !== rev || m.through !== expected.through || m.gross !== expected.total.gross || result && (result.rev !== m.rev || result.latest?.rev !== m.rev) || ["rows", "total", "warnings", "complete"].some((k) => JSON.stringify(saved[k]) !== JSON.stringify(expected[k]))) throw Error();
+      report.latest = info.latest = m;
+      report.same = same;
+      updated = auto;
+      stage = 2;
+      batch = null;
+      signalUpdate();
+    } catch {
+      if (!active) return;
+      unverified = true;
+      batch = null;
+      renderReport();
+      showError((failure?.message || "無法核實這批試算是否已更新。") + " 請先查看已存試算，不要重複送出。");
+      return;
+    }
     renderReport();
   }
   function grid(head, rows, extra = "", foot) {
@@ -398,11 +511,11 @@
     const cols = (a) => [n(a.sessions), n(a.real), n(a.assists), dollars(a.sessionPay), dollars(a.assistPay), dollars(a.basic), dollars(a.gain), dollars(a.loss), "<b>" + dollars(a.gross) + "</b>"];
     const table = grid(["醫師", "節數", "實看", "開單", "開診費", "開單抽成", "基本抽成", "醫令加成", "倒扣", "試算合計"], r.rows.map((v, i) => ['<button class="name" data-person="' + i + '">' + esc(v.name) + "</button>", ...cols(v)]), "overview", ["全體合計", ...cols(t)]);
     const back = '<button data-act="back">' + (files.size ? "返回修改檔案" : "返回上傳報表") + "</button>";
-    const welcome = stage === 2 ? '<section class="saved"><div><b>' + done + (r.history ? "已儲存的試算" : r.same ? "這批資料已儲存，沿用原版" : "已儲存至「月結試算」") + "　／　第 " + n(last.rev) + " 版</b><p>" + esc(last.stamp) + "　試算獨立留存，未發布薪資或寄信。</p></div>" + (!r.history ? '<button data-act="history">查看已存試算</button>' : "") + (last.url && /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[\w-]+\/edit#gid=\d+&range=A\d+$/.test(last.url) ? '<a href="' + esc(last.url) + '" target="_blank" rel="noopener noreferrer">開啟試算表</a>' : "") + "</section>" : "";
-    const warnings = r.warnings.length ? '<section class="warning"><b>請先核對</b><ul>' + r.warnings.map((t2) => "<li>" + esc(t2) + "</li>").join("") + "</ul>可存為待核對紀錄，請勿作為正式薪資。</section>" : "";
+    const welcome = stage === 2 ? '<section class="saved"><div><b>' + done + (r.history ? "已儲存的試算" : r.same ? "這批資料已儲存，沿用原版" : updated ? "已更新管理者總覽" : "已儲存至「月結試算」") + "　／　第 " + n(last.rev) + " 版</b><p>" + esc(last.stamp) + "　未發布薪資或寄信。</p></div>" + (!r.history ? '<button data-act="history">查看已存試算</button>' : "") + (last.url && /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[\w-]+\/edit#gid=\d+&range=A\d+$/.test(last.url) ? '<a href="' + esc(last.url) + '" target="_blank" rel="noopener noreferrer">開啟試算表</a>' : "") + "</section>" : "";
+    const warnings = r.warnings.length ? '<section class="warning"><b>' + (stage === 1 && automatic ? "未自動更新總覽，請先核對" : "請先核對") + "</b><ul>" + r.warnings.map((t2) => "<li>" + esc(t2) + "</li>").join("") + "</ul>" + (stage === 1 ? "更正報表後再上傳，或手動儲存為待核對紀錄。" : "這批資料仍有待核對項目。") + "請勿作為正式薪資。</section>" : "";
     const metrics = [["開診節數", t.sessions, "節"], ["實際看診", t.real, "人次"], ["協助開單", t.assists, "人次"], ["醫令筆數", t.n, "筆"]];
     const status = '<section class="reportTop"><div><span class="chip">' + tag + "</span><small>" + r.ym + "-01 至 " + r.through + "</small><h2>" + dollars(t.gross) + ' <span>元</span></h2><small>未扣健保及其他個人款項</small></div><div class="metrics">' + metrics.map(([k, v, u]) => "<span>" + k + "<strong>" + n(v) + " <small>" + u + "</small></strong></span>").join("") + "</div></section>";
-    const save = stage === 1 ? '<div class="saveBox"><label><input type="checkbox" id="confirm"><span>已核對統計期間、人次、計薪數量與金額。' + (!r.complete ? "這批僅存為期中試算。" : "本次僅儲存試算。") + (r.previous ? "同月資料會另存第 " + (r.previous + 1) + " 版。" : "") + '</span></label><button class="solid" data-act="save" disabled>儲存至試算表</button></div>' : '<div class="next"><b>後續作業</b><p>' + (!r.complete ? "月底最後一診結束後，請重新匯出全月報表，再試算及儲存。" : r.warnings.length ? "請先修正待核對項目，再重新匯入全月報表。" : "登入薪資簿管理總覽，選「核對全月試算」。切換醫師確認人次與抽成，逐位核對健保、其他加扣款與出診後再存草稿。若薪資簿已開啟，請先重新整理。") + '</p><a href="../signin/">前往薪資簿</a></div>';
+    const save = unverified ? '<div class="next"><b>尚未核實儲存結果</b><button data-act="history">查看已存試算</button></div>' : stage === 1 ? '<div class="saveBox"><label><input type="checkbox" id="confirm"><span>已核對統計期間、人次、計薪數量與金額。' + (r.warnings.length ? "這批只存為待核對。" : !r.complete ? "這批僅存為期中試算。" : "本次僅儲存試算。") + (r.previous ? "同月資料會另存第 " + (r.previous + 1) + " 版。" : "") + '</span></label><button class="solid" data-act="save" disabled>儲存至試算表</button></div>' : '<div class="next"><b>後續作業</b><p>' + (r.warnings.length ? "請核對提示項目，再重新匯入整批報表。" : !r.complete ? "更新時請再次上傳月初至新截止日的整批報表。新試算會取代總覽上的舊數字，不會重複加總。" : "到薪資簿總覽選「核對全月試算」，逐位核對健保、其他加扣款與出診後再存草稿。") + '</p><a href="../signin/">前往薪資簿</a>' + (files.size ? '<button data-act="next-batch">清空並上傳下一批</button>' : "") + "</div>";
     shell(welcome + status + warnings + '<section class="panel results" id="summary" tabindex="-1"><div class="subheading"><div><h2>醫師試算彙總</h2><p>點選姓名核對個別項目。金額單位為新臺幣。</p></div><div class="actions">' + back + '<button data-act="download">下載 Excel</button></div></div>' + summaryCards(r.rows) + '<div id="all-columns">' + table + '</div><div class="balance">卡序合計 ' + n(t.raw) + "　−　協助開單 " + n(t.assists) + "　＝　實看 " + n(t.real) + " 人次　<span>差額 " + n(t.raw - t.assists - t.real) + '</span></div></section><section class="panel" id="details"></section>' + save);
     displayDetail();
     window.scrollTo(0, 0);
@@ -473,12 +586,22 @@
     if (act === "preview") return run("逐位核對人次、抽成與倒扣…", preview);
     if (act === "history") return run("正在讀取已儲存的試算…", async () => {
       const x = await request("history");
+      if (unverified) signalUpdate();
+      updated = unverified = false;
+      batch = null;
       report = x;
       info.latest = x.latest;
       stage = 2;
       doctor = 0;
       renderReport();
     });
+    if (act === "next-batch" && stage === 2) {
+      wipe();
+      showError("");
+      renderFiles();
+      window.scrollTo(0, 0);
+      return;
+    }
     if (act === "back") {
       stage = 0;
       batch = report = null;
@@ -490,12 +613,7 @@
     if (act === "download") return run("正在產生 Excel 核對表…", download);
     if (act === "save" && stage === 1 && batch && report && !report.history && $("confirm").checked) {
       return run("正在寫入並回讀試算紀錄，請勿關閉分頁…", async () => {
-        const x = await request("save", { batch, digest: report.digest, previous: report.previous, confirmed: true });
-        info.latest = report.latest = x.latest;
-        report.same = x.same;
-        stage = 2;
-        batch = null;
-        renderReport();
+        await saveReport(false);
       });
     }
   });
@@ -508,6 +626,12 @@
   content.addEventListener("change", (e) => {
     if (!active || working) return;
     const f = e.target;
+    if (f.id === "automatic") {
+      automatic = f.checked;
+      $("auto-help").textContent = updateHelp();
+      const start = content.querySelector('[data-act="preview"]');
+      start.innerHTML = (automatic ? "核對並更新試算" : "開始試算") + caret;
+    }
     if (f.id === "confirm") content.querySelector('[data-act="save"]').disabled = !f.checked;
     if (f.id === "doctor") {
       doctor = +f.value;

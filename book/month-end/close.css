@@ -68,6 +68,10 @@ select{background:#fff;min-width:146px;padding:9px 14px;color:var(--pine);font-w
 .drop,.fileRow,.prior{display:flex;align-items:center;gap:13px}
 .drop{padding:19px 21px;border:1.5px dashed #76a696;background:#f3faf6;border-radius:12px}
 .drop.over{background:#dcf2e5;border-color:#206451}
+.auto-update{display:flex;align-items:flex-start;gap:10px;padding:1px 2px 16px;line-height:1.55;cursor:pointer;color:var(--green)}
+.auto-update input{flex:none;width:20px;height:20px;accent-color:var(--green);margin:2px 0}
+.auto-update small{display:block;color:#415852;font-weight:400;font-size:14px;line-height:1.55;margin-top:3px}
+.next button{flex:none}
 .uploadIcon{background:#dcf0e6;color:var(--green);width:44px;height:44px;flex:none}
 .uploadIcon svg{width:24px;height:24px}
 .grow{min-width:0;flex:1}

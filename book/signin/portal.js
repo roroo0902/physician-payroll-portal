@@ -130,7 +130,7 @@ async function transport(command){
  if(marker!==serial)throw Error('登入已失效。')
  if(!answer.ok){
   if(answer.kind==='input'&&command&&typeof answer.message==='string')throw Error(answer.message)
-  throw Error('無法確認身分，可能未登記或登入已失效。請使用診所登記的帳號重新登入。')
+  throw Object.assign(Error('無法確認身分，可能未登記或登入已失效。請使用診所登記的帳號重新登入。'),{loginEnded:true})
  }
  if(newLogin){
   if(!/^[0-9a-f]{64}$/.test(answer.session))throw Error('登入已失效。')
@@ -285,6 +285,166 @@ function repeatsOrders_(lines){
     return /協助開單|開單(?:費|抽成|獎金)|^(?:(?:\d+年)?\d+月)?(?:每次)?開單$/.test(label)
   })
 }
+
+// Shared by the uploader and the signed-in overview. Never promote a partial
+// response, mix revisions or treat a missing count as zero.
+function checkedTrial(report,month,people,batch){
+ const ok=condition=>{if(!condition)throw Error('試算的金額或人次未能核對，請重新讀取報表。')}
+ const count=n=>Number.isSafeInteger(n)&&n>=0
+ const cents=n=>Math.round(n*100)
+ const money=n=>Number.isFinite(n)&&Number.isSafeInteger(cents(n))&&n===cents(n)/100
+ const sum=values=>values.reduce((s,n)=>s+n,0)
+ const r=report
+ ok(r?.ym===month&&/^20\d\d-(0[1-9]|1[0-2])$/.test(month)&&typeof r.through==='string'&&r.through.startsWith(month+'-')&&/^20\d\d-\d\d-\d\d$/.test(r.through))
+ const days=new Date(Date.UTC(+month.slice(0,4),+month.slice(5),0)).getUTCDate(),end=+r.through.slice(-2)
+ ok(end>0&&end<=days&&r.complete===(end===days)&&Array.isArray(r.warnings)&&Array.isArray(r.rows)&&r.rows.length&&r.rows.length<=32&&r.total)
+ const ids=new Set()
+ const qty=['sessions','raw','real','assists','first','later','internal','injury','both','unfilled','n']
+ const prices=['sessionPay','assistPay','basic','gain','loss','gross']
+ if(batch)ok(batch.ym===month&&r.through===batch.through&&r.rows.length===batch.doctors.length&&r.rows.length===Object.keys(people).length)
+ for(const a of r.rows){
+  ok(/^D\d+$/.test(a.id)&&!ids.has(a.id)&&typeof a.name==='string'&&a.name.trim()&&a.name===people[a.id])
+  ids.add(a.id)
+  ok(qty.every(k=>count(a[k]))&&prices.every(k=>money(a[k]))&&a.gross>=0)
+  ok(a.raw===a.real+a.assists&&a.first+a.later===a.raw&&a.internal+a.both+a.injury===a.real)
+  ok(Array.isArray(a.lines)&&a.lines.length===30&&a.lines.every((l,i)=>Array.isArray(l)&&count(l[1])&&money(l[3])&&(i===28||money(l[2])&&cents(l[1]*l[2])===cents(l[3]))))
+  const group=(from,to)=>sum(a.lines.slice(from,to).map(l=>cents(l[3])))
+  ok(a.lines[0][1]===a.sessions&&a.lines[1][1]===a.assists&&a.lines[0][3]===a.sessionPay&&a.lines[1][3]===a.assistPay)
+  ok(sum(a.lines.slice(2,17).map(l=>l[1]))===a.real&&group(2,17)===cents(a.basic)&&group(18,30)===cents(a.gain)&&a.lines[17][3]===a.loss&&group(0,30)===cents(a.gross))
+  if(batch){
+   const d=batch.doctors.find(v=>v.id===a.id)
+   ok(d&&d.n===a.n&&sum(d.pairs.flat())===a.raw&&sum(d.cards.map(c=>c[20]))===a.raw)
+   let sessions=0,real=0
+   for(let i=0;i<end;i++)for(let s=0;s<3;s++){
+    const n=d.pairs[i][s*2]+d.pairs[i][s*2+1]
+    if(n&&d.schedule[i].includes('ABC'[s])){sessions++;real+=n}
+   }
+   ok(a.sessions===sessions&&a.real===real&&JSON.stringify(a.tiers)===JSON.stringify(d.tiers))
+   const self=a.tiers||[]
+   ok(sum(self.map(v=>v[0]))===a.lines[28][1]&&cents(sum(self.map(([n,share],k)=>n*[1200,1800,2000][k]*share/100)))===cents(a.lines[28][3]))
+  }
+ }
+ for(const k of qty)ok(count(r.total[k])&&sum(r.rows.map(a=>a[k]))===r.total[k])
+ for(const k of prices)ok(money(r.total[k])&&sum(r.rows.map(a=>cents(a[k])))===cents(r.total[k]))
+ return r
+}
+
+// Monthly reports remain independent of salary records. Only this admin view
+// reads history, through the same role-checked session used by the upload page.
+const livePayroll=(()=>{
+ const topic='physician-payroll-month-refresh'
+ const months=data=>data?.admin&&data.monthly?Object.keys(data.monthly).filter(m=>/^20\d\d-(0[1-9]|1[0-2])$/.test(m)&&data.monthly[m]?.ym===m):[]
+ const newestMonth=data=>[...months(data),...data.records.map(r=>r.ym)].sort().pop()||''
+ const stamp=f=>[f.ym,f.through,f.rev,f.status].join('|')
+ let saved=null,pending=null,watch=null,refreshing=false,dirty=false,checkedAt=0,channel
+ const active=()=>state?.admin&&state.monthly&&page===10
+ function clear(){
+  saved=pending=null;dirty=false;checkedAt=0;clearInterval(watch);watch=null
+  channel?.close();channel=null
+ }
+ function panel(f,list,pay,people,actions){
+  const trial='<div id="live-summary" aria-live="polite">'+(saved?.key===stamp(f)?show(saved):sec('正在讀取 '+esc(date(ym))+' 的試算…','live-loading'))+'</div>'
+  const upload='<a class="row" href="../month-end/" target="_blank" rel="noopener noreferrer">行政月結　上傳報表 ↗</a>'
+  const review=f.pay&&!hide?btn('核對全月試算','openFullMonth()','btn white'):''
+  const tasks=sec(upload+review,'link-panel')
+  const records=pay+people
+  const fold=(title,body)=>'<details class="live-fold"><summary>'+title+'</summary>'+body+'</details>'
+  const published=f.pay&&list.length===Object.keys(f.pay).length&&list.every(r=>r.published&&f.pay[r.id])
+  if(published)return records+actions+fold('查看當月試算',trial)+tasks
+  const actual=list.length?fold('查看薪資紀錄　'+list.length+' 位醫師',records):''
+  return trial+tasks+actual+actions
+ }
+ function show(v){
+  const count=n=>n.toLocaleString('zh-TW'),t=v.total
+  const tag='<span class="trial-type">'+esc(v.status)+'</span>'
+  const day=Number(v.through.slice(5,7))+' 月 '+Number(v.through.slice(-2))+' 日'
+  const metrics=[['醫師',v.rows.length],['開診',t.sessions],['實看',t.real],['協助開單',t.assists]]
+  const hero=sec('<div class="live-stamp">'+tag+'<span>截至 '+day+'　·　第 '+v.rev+' 版</span></div>'+
+   payTotal('本月試算合計',t.gross)+'<p>未扣健保及其他個人款項</p>'+
+   '<div class="live-counts">'+metrics.map(([k,n])=>'<span>'+k+'<b>'+count(n)+'</b></span>').join('')+'</div>','green live-total')
+  const warning=v.status==='待核對'?note('這批資料仍有待核對項目，請至行政月結查看。'):''
+  const list=v.rows.map(a=>'<details class="live-doctor"><summary><span>'+esc(a.name)+'</span><b>'+dollar(a.gross)+'</b>'+icon('right')+'</summary>'+
+   '<div class="live-split"><p>'+a.sessions+' 診　實看 '+count(a.real)+' 人次　開單 '+count(a.assists)+' 人次</p>'+
+   row('開診費',dollar(a.sessionPay))+row('協助開單',dollar(a.assistPay))+row('基本看診抽成',dollar(a.basic))+row('醫令加成',dollar(a.gain))+row('倒扣',dollar(a.loss))+'</div></details>').join('')
+  return hero+warning+sec('<div class="list-title">'+h('各醫師試算')+'<small>點姓名看明細</small></div>'+list,'people live-list')
+ }
+ function denied(e){
+  if(e.loginEnded){logout();notify('登入已失效，請重新登入。');return true}
+  return false
+ }
+ async function load(f){
+  const owner=state,key=stamp(f)
+  if(saved?.key===key||pending?.key===key&&pending.owner===owner)return
+  const job=pending={key,owner},stillHere=()=>pending===job&&state===owner&&active()&&ym===f.ym&&el('live-summary')
+  try{
+   const data=await transport({op:'monthClose',step:'history',ym:f.ym})
+   if(job!==pending||owner!==state)return
+   const r=checkedTrial(data,f.ym,state.names),m=r.latest
+   if(!r.history||!m||m.through!==r.through||m.gross!==r.total.gross||!Number.isInteger(m.rev))throw Error()
+   if(m.rev!==f.rev||m.through!==f.through){
+    if(m.rev>f.rev)dirty=true
+    throw Error()
+   }
+   if(!stillHere())return
+   // Retain only the fields displayed by this view, never the full report.
+   const rows=r.rows.map(({name,gross,sessions,real,assists,sessionPay,assistPay,basic,gain,loss})=>
+    ({name,gross,sessions,real,assists,sessionPay,assistPay,basic,gain,loss}))
+   saved={key,rows,total:r.total,through:r.through,rev:m.rev,status:r.warnings.length?'待核對':f.status}
+   el('live-summary').innerHTML=show(saved)
+  }catch(e){
+   if(job!==pending||owner!==state||denied(e))return
+   if(stillHere())el('live-summary').innerHTML=sec(note('這個月的試算尚未讀取成功，請重新整理。')+btn('重新讀取試算','call()','btn white'))
+  }finally{
+   if(job===pending){pending=null;if(dirty)sync()}
+  }
+ }
+ async function sync(){
+  if(!active()||document.hidden||refreshing||pending||busy||root.querySelector('dialog[open]'))return
+  const before=state,ticket=epoch
+  dirty=false;refreshing=true;checkedAt=Date.now()
+  try{
+   const fresh=await transport(null)
+   if(before!==state||ticket!==epoch)return
+   if(!fresh?.admin||fresh.user!==before.user){logout();notify('帳號或權限已變更，請重新登入。');return}
+   if(!active()){dirty=true;return}
+   if(!fresh.monthly||JSON.stringify(fresh.monthly)===JSON.stringify(before.monthly))return
+   const latest=newestMonth(before)
+   // Do not overwrite edits or advance the book's write version in the background.
+   before.monthly=fresh.monthly
+   if(!ym||ym===latest||!months(before).includes(ym)&&!before.records.some(r=>r.ym===ym)){
+    const next=newestMonth(before)
+    if(editorMonth===ym)editorMonth=next
+    ym=next
+   }
+   saved=null
+   go(10)
+  }catch(e){
+   if(before===state&&ticket===epoch&&!denied(e)&&active())notify('暫時無法取得最新試算，畫面保留上次資料。')
+  }finally{refreshing=false}
+ }
+ function screen(){
+  if(!state?.admin||!state.monthly){clear();return}
+  if(!watch){
+   checkedAt=Date.now()
+   watch=setInterval(()=>{if(active()&&Date.now()-checkedAt>55000)sync()},60000)
+   try{
+    channel=new BroadcastChannel(topic)
+    // No payroll or session data travels between tabs. Re-check the current
+    // account directly with the server, even when the sender shares our origin.
+    channel.onmessage=e=>{if(e.data==='refresh'){dirty=true;sync()}}
+   }catch{}
+  }
+  if(!active())return
+  const f=state.monthly[ym]
+  if(f&&el('live-summary'))load(f)
+  if(dirty||Date.now()-checkedAt>55000)sync()
+ }
+ function focus(){if(active()&&!document.hidden&&(dirty||Date.now()-checkedAt>5000))sync()}
+ window.addEventListener('focus',focus)
+ document.addEventListener('visibilitychange',focus)
+ return {months,newestMonth,panel,clear,screen}
+})()
+
 
 // Markup shared by the live portal and the local demonstration.
 const glyphs={
@@ -488,6 +648,8 @@ const status=r=>r.confirmed?'已確認':r.published?'已發布':r.issues.length?
 const chip=r=>'<span class="chip '+(r.issues.length?'orange':r.published?'':'gold')+'">'+status(r)+'</span>'
 const tally=(rs,k)=>rs.reduce((s,x)=>s+x[k],0)
 const newest=rs=>rs.map(r=>r.ym).sort().pop()||''
+const live=typeof livePayroll==='undefined'?null:livePayroll
+const lastMonth=data=>live?live.newestMonth(data):newest(data.records)
 const rulesFor=(d,m)=>state.rules.filter(r=>r.id===d&&r.ym<=m).sort((a,b)=>b.ym.localeCompare(a.ym)||b.rev-a.rev)
 function notify(msg){
  const banner=el('notice')
@@ -503,7 +665,11 @@ async function call(cmd=null,target=page,role){
  try{
   const data=await transport(cmd,role)
   if(ticket!==epoch)return
-  if(!state){id=Object.keys(data.names)[0];ym=newest(data.records);target=data.admin?10:2;hide=false;try{hide=localStorage.getItem('mask:'+data.user)==='1'}catch{}}
+  if(!state){id=Object.keys(data.names)[0];ym=lastMonth(data);target=data.admin?10:2;hide=false;try{hide=localStorage.getItem('mask:'+data.user)==='1'}catch{}}
+  else if(!cmd&&target===10&&data.admin&&ym===lastMonth(state)){
+   if(editorMonth===ym)editorMonth=lastMonth(data)
+   ym=lastMonth(data)
+  }
   if(!demo&&state&&(state.user!==data.user||state.admin!==data.admin)){
    logout();notify('帳號或權限已變更，請重新登入。');return
   }
@@ -512,7 +678,8 @@ async function call(cmd=null,target=page,role){
   state=data
   if(cmd?.op==='draft')ym=cmd.ym
   if(!state.names[id])id=Object.keys(state.names)[0]
-  if(!ym)ym=newest(data.records)
+  if(!ym)ym=lastMonth(data)
+  live?.clear()
   go(target)
   if(cmd)notify((data.mailResult?((cmd.op==='publish'?'薪資已發布，':'')+data.mailResult):verbs[cmd.op]+'已完成'))
  }catch(e){
@@ -584,6 +751,7 @@ function go(n,back,pending=false){
  if(n===20&&!state?.admin)n=2
  page=n;notify('')
  if(n===1){
+  live?.clear()
   trail.length=0;currentView=null;pendingOnly=false;edits=new WeakMap();listFilter='all'
   root.innerHTML=loginPage();window.scrollTo(0,0)
   if(!demo)prepareGmail()
@@ -626,6 +794,7 @@ function go(n,back,pending=false){
  }
  if(!repeat)root.querySelector('header h2[tabindex]')?.focus({preventScroll:true})
  window.scrollTo(0,restore?.y||0)
+ live?.screen()
 }
 function subHeader(n,k){
  const review=n===14||n===15
@@ -650,7 +819,8 @@ function changePayMonth(input){
 }
 function choose(d,m,n){id=d;ym=m;editorMonth=m;go(n)}
 function picker(){
- let ms=[...new Set(state.records.filter(r=>(state.admin&&[10,14,15].includes(page))||r.id===id).map(r=>r.ym))].sort()
+ const all=state.admin&&[10,14,15].includes(page)
+ const ms=[...new Set([...state.records.filter(r=>all||r.id===id).map(r=>r.ym),...(all&&live?live.months(state):[])])].sort()
  return monthControl(ms,ym)
 }
 function totals(r){return row('應發薪資',dollar(r.gross))+row('個人健保','− '+dollar(r.insurance))+row('實領薪資',dollar(r.net))}
@@ -812,7 +982,7 @@ function intakeSummary(){
   (last.pay&&!hide?btn('核對全月試算','openFullMonth()','btn white'):''))
 }
 function openFullMonth(){
- const last=latestIntake()
+ const last=state?.admin&&(state.monthly?.[ym]||latestIntake())
  if(!last?.pay||hide)return
  if(!last.pay[id])id=Object.keys(last.pay)[0]
  editorMonth=last.ym
@@ -1023,6 +1193,8 @@ function adminPage(n,list,open){
   const pending=btn('待核對 '+list.filter(r=>r.issues.length).length+' 筆','pendingReview()','row')
   const actions=sec('<div class="quick-links">'+pending+jump('發布管理',15)+jump('薪資提問 '+open.length+' 則',16)+rosterLink()+'</div>','link-panel')
   const people=sec('<div class="list-title">'+h('各醫師實領')+'<small>含未發布</small></div>'+(list.map(jumpDoc).join('')||'<p class="hint">本月沒有薪資紀錄</p>'),'people')
+  const f=state.monthly?.[ym]
+  if(live&&f)return picker()+live.panel(f,list,pay,people,actions)
   return picker()+pay+actions+people+intakeSummary()+(ym?btn('建立下月薪資',"editorMonth=new Date(Date.UTC(+ym.slice(0,4),+ym.slice(5),1)).toISOString().slice(0,7);go(12)"):btn('薪資輸入','go(12)'))
  }
  if(n===12||n===13){
@@ -1031,6 +1203,11 @@ function adminPage(n,list,open){
   const r=state.records.find(x=>x.id===id&&x.ym===editorMonth),check=editorReview(),rule=editorRule(check),assist=editorAssist()
   const fixed=state.duty&&(!state.duty.start||editorMonth>=state.duty.start.slice(0,7))
   return n===13?rulePage(who,rule,fixed,assist):draftForm(who,r,rule,check,assist)
+ }
+ if([14,15].includes(n)&&state.monthly?.[ym]&&!list.length){
+  const f=state.monthly[ym]
+  return picker()+sec(h('本月只有試算')+'<p>試算金額不會發布。'+(f.pay?'請核對全月試算並儲存薪資草稿。':'全月資料核對完成後，再建立薪資草稿。')+'</p>'+
+   (f.pay&&!hide?btn('核對全月試算','openFullMonth()'):'')+jump('回總覽看試算',10),'live-empty')
  }
  if(n===14)return reviewList(list,open)
  if(n===15)return releases(list,open)

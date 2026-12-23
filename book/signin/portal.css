@@ -530,5 +530,37 @@ section.order-summary {padding:14px clamp(12px,4vw,18px) 10px;border-color:#bfce
   }
 }
 
+/* Manager-only trial. The ledger and the booked payments never share a total. */
+section.green.live-total {padding:16px 18px 14px}
+.live-total .live-stamp {display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:#fff3d3;line-height:1.5;margin-bottom:8px}
+.live-total .trial-type {background:#f8e6b6;color:#593419;border-radius:6px;display:inline-block;padding:2px 8px;font-weight:700}
+.live-total .num {margin:0}
+.live-total p {color:#f7f3df;font:400 14px/1.5 var(--ui);margin:4px 0 12px}
+.live-total .live-counts {display:grid;grid-template-columns:.75fr .9fr 1fr 1.3fr;border-top:1px solid #fff4;gap:4px;padding-top:10px}
+.live-counts span {color:#fff7ea;font:400 13px/1.5 var(--ui);text-align:center}
+.live-counts b {color:#fff;display:block;font:700 17px/1.4 var(--ui);font-variant-numeric:tabular-nums}
+.live-doctor {padding:0;margin:0;border:0;border-radius:0;background:none;box-shadow:none}
+.live-doctor+.live-doctor {border-top:1px dashed #d9c9ae}
+.live-doctor summary {display:flex;align-items:center;gap:7px;min-height:49px;cursor:pointer;list-style:none;color:#513425;font:600 16px/1.5 var(--ui);padding:7px 0}
+.live-doctor summary::-webkit-details-marker {display:none}
+.live-doctor summary span {flex:1;min-width:0;overflow-wrap:anywhere}
+.live-doctor summary b {font-variant-numeric:tabular-nums;color:#125545;overflow-wrap:anywhere}
+.live-doctor summary svg {color:#9b6436;flex:none}
+.live-doctor[open]>summary svg {transform:rotate(90deg)}
+.live-split {background:#fbf3e4;border-radius:12px;margin:0 0 12px;padding:10px 12px}
+.live-split p {font:500 14px/1.6 var(--ui);margin:0;color:#6a452c}
+.live-split .row {min-height:34px;padding:6px 0;font-size:14px}
+.live-split .row b {font-size:15px}
+.live-fold {margin:12px 0;border:1px solid #dec9a6;border-radius:14px;padding:0 12px;background:#fffcf6}
+.live-fold>summary {font-weight:bold;color:#195342;cursor:pointer;padding:13px 0;min-height:48px}
+.live-empty p {line-height:1.65}
+@media(max-width:360px){
+ section.green.live-total {padding:14px 12px 12px}
+ .live-total .live-stamp {gap:5px;font-size:12px}
+ .green.live-total .pic {display:none}
+ .live-counts b {font-size:16px}
+ .live-doctor summary {gap:5px;font-size:15px}
+}
+
 :root{--scene:url(../scene.webp);--icons:url(icons.webp);--herbs:url(herbs.webp)}
 #google-button{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;min-height:44px}#google-button:empty{min-height:0}#browser-copy[hidden],#browser-address[hidden]{display:none!important}#browser-address{overflow-wrap:anywhere;user-select:all;-webkit-user-select:all;font-size:14px}#login-status{font-size:14px;line-height:1.65;margin:10px auto;color:#724027}#retry[hidden]{display:none!important}.login a.row{justify-content:center;min-height:44px;color:#194939}.login>main .line{margin-bottom:12px}
