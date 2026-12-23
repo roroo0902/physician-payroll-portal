@@ -242,7 +242,7 @@ function dutyMonth_(s,ym){
 }
 // Existing source-only history keeps its actual aggregate, without guessing dates.
 function dutyReview_(schedule,id,ym,prior) {
-  if(!schedule)return null
+  if(!schedule)return prior?.duty?{problem:'找不到醫師班表，請核對分頁'}:null
   const month=dutyMonth_(schedule,ym)
   const personal=month.byId[id]
   if(month.mode==='error')return {problem:month.errors[0]}
