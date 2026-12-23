@@ -12,3 +12,4 @@ book/month-end/*.js text eol=lf
 book/month-end/*.html text eol=lf
 book/month-end/*.css text eol=lf
 book/month-end/*.txt text eol=lf
+book/month-end/checklist.pdf binary

@@ -9,13 +9,16 @@
   <link rel="icon" type="image/svg+xml" href="../seal.svg">
   <title>行政月結｜瑞恩中醫醫師薪資簿</title>
   <meta name="theme-color" content="#103e35">
-  <link rel="stylesheet" href="close.css?v=2db45951031f">
+  <link rel="stylesheet" href="close.css?v=d4455bf3f921">
   <script defer src="close.js?v=41212acb8e04"></script>
 </head>
 <body>
   <header class="mast"><div>
     <a class="brand" href="../"><img src="../seal.svg" alt="" width="36" height="36"><span>瑞恩中醫診所</span><span class="sep"></span>醫師薪資簿</a>
-    <nav><a href="../" class="back">返回薪資簿</a><button type="button" id="logout" hidden>登出</button></nav>
+    <nav>
+      <a class="checklist" href="checklist.pdf?v=8b945f3d93f1" download="醫師薪資_月底檢查表.pdf" aria-label="下載月底檢查表（A4 PDF）"><span>下載月底</span>檢查表<span> PDF</span></a>
+      <a href="../" class="back">返回薪資簿</a><button type="button" id="logout" hidden>登出</button>
+    </nav>
   </div></header>
   <main>
     <div id="alerts" role="alert" tabindex="-1" hidden></div>
@@ -33,7 +36,7 @@
         </div>
         <section class="prep">
           <div class="kicker">每月準備資料</div>
-          <h2>5 份共用報表，加上每人 1 份醫令</h2>
+          <h2>5 份共用報表，<span>加上每人 1 份醫令</span></h2>
           <p>統一從當月 1 日起算，月底最後一診結束後再匯出全月報表。期中也可以先試算。</p>
           <ol>
             <li><div><b>門診時刻表</b><small>DRSCH · ODS，含代診及休診</small></div><b>1 份</b></li>

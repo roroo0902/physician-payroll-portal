@@ -4,6 +4,17 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 const read=file=>readFileSync(new URL('../book/'+file,import.meta.url),'utf8').replaceAll('\r\n','\n')
 const home=read('index.html'),login=read('signin/portal.js'),html=read('month-end/index.html'),app=read('month-end/close.js'),reader=read('month-end/reader.js')
+test('the blank month-end checklist is available on both sides of sign-in and versioned by content',()=>{
+ const nav=html.match(/<nav>([\s\S]+?)<\/nav>/)?.[1]||''
+ const link=nav.match(/href="checklist\.pdf\?v=([0-9a-f]{12})"[^>]+download="[^"]+\.pdf"/)
+ assert(link&&nav.includes('月底檢查表'))
+ const pdf=readFileSync(new URL('../book/month-end/checklist.pdf',import.meta.url))
+ assert.equal(createHash('sha256').update(pdf).digest('hex').slice(0,12),link[1])
+ assert.equal(pdf.slice(0,5).toString(),'%PDF-')
+ const data=pdf.toString('latin1')
+ assert(!/\/JavaScript|\/SubmitForm|\/Launch|\/EmbeddedFile|docs\.google\.com|@gmail|\/OpenAction/.test(data))
+ assert(data.includes('https://roroo0902.github.io/physician-payroll-portal/book/month-end/'))
+})
 test('the administrative workspace is linked, versioned and uses the existing sign-in service',()=>{
  assert.match(home,/href="month-end\/"/)
  for(const part of ['門診時刻表','就診月報','卡序與科別','醫師醫令清單','管理者','原始檔留在本機'])assert(html.includes(part))

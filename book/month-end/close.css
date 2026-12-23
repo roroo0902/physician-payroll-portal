@@ -24,6 +24,7 @@ svg{display:inline-block;vertical-align:middle;flex:none;width:20px;height:20px;
 .mast>div{min-height:72px}
 .mast a{color:#fffcf2;text-decoration:none}
 .mast nav{font-size:14px}.mast nav a:hover{text-decoration:underline}
+.mast .checklist{color:#ffedbe;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px}
 .mast button{background:#ffffff12;color:white;border-color:#ffffff67;font-size:14px;min-height:37px;padding:6px 15px}
 .mast button:hover:not(:disabled){border-color:white;background:#ffffff24}
 .brand{font-family:var(--serif);font-size:19px;letter-spacing:.07em;gap:13px}
@@ -44,6 +45,7 @@ main{min-height:calc(100vh - 165px);padding-top:30px}
 #retry{margin-top:15px}
 .prep{padding:40px}
 .prep h2{font-size:23px;margin-top:6px}
+.prep h2 span{display:inline-block}
 .kicker{font-size:13px;letter-spacing:.08em;font-weight:700;color:var(--green)}
 .prep ol{list-style:none;counter-reset:steps;padding:0;margin:18px 0}
 .prep li{counter-increment:steps;display:flex;gap:14px;align-items:center;padding:13px 0;border-bottom:1px solid var(--line)}
@@ -167,6 +169,7 @@ input[type=checkbox]{width:19px;height:19px;flex:none;accent-color:var(--green)}
  .breakdown{grid-template-columns:1fr}
 }
 @media(max-width:650px){
+ .mast .checklist span{display:none}
  .mast>div,main{width:94%}
  .mast>div{min-height:61px;gap:7px}.brand{gap:6px;font-size:16px;letter-spacing:0}.brand span{display:none}.brand img{width:30px;height:30px}
  .mast nav{gap:12px;font-size:13px}.mast button{font-size:13px;padding:6px 9px;min-height:35px}
