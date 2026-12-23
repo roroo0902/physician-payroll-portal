@@ -16,7 +16,16 @@ test('the monthly portal retains its controls and links to the new book',()=>{
 
 test('public links lead to one Google deployment and include no user parameters',()=>{
   const html = read('book/index.html');
-  const targets = Array.from(html.matchAll(/href="(https:\/\/script\.google\.com\/[^"]+)"/g),m=>new URL(m[1]));
+  assert.doesNotMatch(html,/href="https:\/\/script\.google\.com\//);
+  const targets = Array.from(html.matchAll(/href="(https:\/\/accounts\.google\.com\/[^"]+)"/g),m=>{
+    const url = new URL(m[1]);
+    assert.equal(url.pathname,'/AccountChooser');
+    assert.deepEqual([...url.searchParams.keys()],['continue']);
+    assert.equal(url.hash,'');
+    const target = new URL(url.searchParams.get('continue'));
+    assert.equal(target.origin,'https://script.google.com');
+    return target;
+  });
   assert.equal(targets.length,2);
   assert.equal(new Set(targets.map(x=>x.pathname)).size,1);
   for(const u of targets){

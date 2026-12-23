@@ -65,6 +65,8 @@ details[open] summary:after{transform:rotate(225deg);margin-top:4px}
 .guide h3{font-size:15px;margin:10px 0 3px;color:#125442}
 ol{margin:0;padding-left:1.4em}
 #embedded{font-size:14px;background:#f8e0bf;color:#6c2a20;padding:10px;border-radius:10px;margin-bottom:14px}
+.browser-help .intro{margin-bottom:12px}
+@media(max-width:779px){.browser-help .cover{height:clamp(216px,min(103vw,44dvh),480px)}}
 .share,footer{display:flex;align-items:center;justify-content:center}
 .share{margin:9px 0 1px;gap:8px;color:#fff2d0}
 .share button{padding:6px 14px;gap:8px;min-height:46px;font-size:14px;border-radius:12px}
