@@ -315,8 +315,9 @@
     const missing = ["schedule", "monthly", ...shifts].filter((k) => !files.has(k)).map((k) => labels[k]);
     const names = people.filter(([id2]) => !files.has("med-" + id2)).map(([, name]) => name);
     if (names.length) missing.push("醫令清單（" + names.join("、") + "）");
-    const right = '<aside><section class="panel status"><div class="count"><h2>報表進度</h2><strong>' + files.size + " / " + size + '</strong></div><progress value="' + files.size + '" max="' + size + '"></progress><dl><dt>統計起日</dt><dd>' + ym + "-01</dd><dt>截止日</dt><dd>" + esc(mismatch ? "日期不一致" : through || "待讀取") + "</dd><dt>醫令清單</dt><dd>" + med.length + " / " + people.length + " 人</dd></dl>" + (mismatch ? '<p class="warning">報表的截止日不同，請核對 ' + esc(periods.join("、")) + "。</p>" : ready ? '<p class="ready">' + (through?.endsWith("-" + end) ? "已收齊全月報表，請核對最後一診。" : "期中資料僅供試算，月底請換用全月報表。") + "</p>" : '<div class="missing"><b>尚缺資料</b><p>' + esc(missing.join("、")) + "</p></div>") + (following ? '<p class="' + (cutoffIssue ? "warning" : "note") + '">有檔名標示次月匯出日期。請確認是 ' + ym + " 的全月報表，統計須到 " + end + " 日。</p>" : "") + '<button class="solid full" data-act="preview" ' + (!ready || mismatch || cutoffIssue ? "disabled" : "") + ">開始試算" + caret + "</button>" + (files.size ? '<button class="clear" data-act="reset">清空本次選檔</button>' : "") + "</section>" + currentHistory() + '<details class="tips" open><summary>匯出前核對</summary><p>從當月 1 日起算，三份卡序與醫令清單的截止日須一致。月報須包含全院總計。</p><p>卡序檔名請標明早診、午診或晚診，或分別點選對應欄位。若有自費傷科，請備妥級距與抽成比例。</p><p>原始檔留在本機。系統只送出計薪所需的彙總數量和班別資料。</p></details></aside>';
-    shell('<div class="workspace"><div class="panel upload">' + header + list + "</div>" + right + "</div>");
+    const right = '<aside id="progress" tabindex="-1"><section class="panel status"><div class="count"><h2>報表進度</h2><strong>' + files.size + " / " + size + '</strong></div><progress value="' + files.size + '" max="' + size + '"></progress><dl><dt>統計起日</dt><dd>' + ym + "-01</dd><dt>截止日</dt><dd>" + esc(mismatch ? "日期不一致" : through || "待讀取") + "</dd><dt>醫令清單</dt><dd>" + med.length + " / " + people.length + " 人</dd></dl>" + (mismatch ? '<p class="warning">報表的截止日不同，請核對 ' + esc(periods.join("、")) + "。</p>" : ready ? '<p class="ready">' + (through?.endsWith("-" + end) ? "已收齊全月報表，請核對最後一診。" : "期中資料僅供試算，月底請換用全月報表。") + "</p>" : '<div class="missing"><b>尚缺資料</b><p>' + esc(missing.join("、")) + "</p></div>") + (following ? '<p class="' + (cutoffIssue ? "warning" : "note") + '">有檔名標示次月匯出日期。請確認是 ' + ym + " 的全月報表，統計須到 " + end + " 日。</p>" : "") + '<button class="solid full" data-act="preview" ' + (!ready || mismatch || cutoffIssue ? "disabled" : "") + ">開始試算" + caret + "</button>" + (files.size ? '<button class="clear" data-act="reset">清空本次選檔</button>' : "") + "</section>" + currentHistory() + '<details class="tips"><summary>匯出前核對</summary><p>從當月 1 日起算，三份卡序與醫令清單的截止日須一致。月報須包含全院總計。</p><p>卡序檔名請標明早診、午診或晚診，或分別點選對應欄位。若有自費傷科，請備妥級距與抽成比例。</p><p>原始檔留在本機。系統只送出計薪所需的彙總數量和班別資料。</p></details></aside>';
+    const mobileProgress = '<button type="button" class="to-progress" data-act="to-progress">已選 ' + files.size + " / " + size + " 份　" + (ready ? "前往核對進度" : "查看缺少的報表") + caret + "</button>";
+    shell('<div class="workspace"><div class="panel upload">' + header + mobileProgress + list + "</div>" + right + "</div>");
     const drop = $("drop");
     ["dragenter", "dragover"].forEach((name) => drop.addEventListener(name, (e) => {
       e.preventDefault();
@@ -376,11 +377,21 @@
   function grid(head, rows, extra = "", foot) {
     return '<div class="hscroll" tabindex="0"><table class="' + extra + '"><thead><tr>' + head.map((x) => '<th scope="col">' + esc(x) + "</th>").join("") + "</tr></thead><tbody>" + rows.map((r) => "<tr>" + r.map((x, i) => i ? "<td>" + x + "</td>" : '<th scope="row">' + x + "</th>").join("") + "</tr>").join("") + "</tbody>" + (foot ? "<tfoot><tr>" + foot.map((x) => "<td>" + x + "</td>").join("") + "</tr></tfoot>" : "") + "</table></div>";
   }
+  function shiftTable(shifts2) {
+    const names = ["開診節數", "原純藥", "協助開單", "實看人次", "基本抽成", "欠單另列"];
+    const rows = shifts2.map((k) => [esc(k.label), n(k.sessions), n(k.rawDrug), n(k.assists), n(k.real), dollars(k.basic), n(k.unfilled)]);
+    const portrait = names.map((name, i) => [name, ...rows.map((r) => r[i + 1])]);
+    return '<div class="shift-wide">' + grid(["班別", ...names], rows, "compact") + '</div><div class="shift-phone">' + grid(["班別", ...shifts2.map((k) => k.label)], portrait, "compact") + "</div>";
+  }
   function displayDetail() {
     const a = report.rows[doctor];
     const sums = [["開診與開單", 0, 2], ["看診抽成", 2, 17], ["醫令加成與倒扣", 17, 30]];
     const lines = sums.map(([title, x, y]) => "<section><h4>" + title + "</h4>" + grid(["項目", "數量", "單價", "金額"], a.lines.slice(x, y).map(([label, q, p, f]) => [esc(label), n(q), typeof p === "number" ? n(p) : esc(p), dollars(f)]), "charges") + "</section>").join("");
-    $("details").innerHTML = '<div class="subheading"><div><span class="kicker">個人核對</span><h2>' + esc(a.name) + "　" + dollars(a.gross) + ' 元</h2></div><label>切換醫師<select id="doctor">' + report.rows.map((v, i) => '<option value="' + i + '"' + (doctor === i ? " selected" : "") + ">" + esc(v.name) + "</option>").join("") + '</select></label></div><div class="proof"><b>人次核對</b><span>卡序 1　' + n(a.first) + "　＋　卡序 2–6　" + n(a.later) + "　－　協助開單　" + n(a.assists) + "　＝　實看　" + n(a.real) + " 人次</span></div>" + grid(["班別", "開診節數", "原純藥", "協助開單", "實看人次", "基本抽成", "欠單另列"], a.shifts.map((k) => [esc(k.label), n(k.sessions), n(k.rawDrug), n(k.assists), n(k.real), dollars(k.basic), n(k.unfilled)]), "compact") + '<details open><summary>抽成與倒扣明細</summary><div class="breakdown">' + lines + '</div><p class="note">數量逐筆四捨五入後計薪。傷科處理原數量四捨五入為 ' + n(a.uncapped) + "，計薪 " + n(a.lines[18][1]) + "。E1MCSS 已併入高度複雜性傷科。</p>" + (a.tiers ? '<p class="note">自費傷科　' + a.tiers.map(([q, p], k) => n([1200, 1800, 2e3][k]) + " 元 × " + n(q) + " 人次 × " + n(p) + "%").join("、") + "</p>" : "") + "</details><details><summary>逐診明細　" + a.detail.length + " 個時段</summary>" + grid(["日期", "班別", "初診", "複診", "人次", "排班", "分類"], a.detail.map(([day, s, f, v, k, code]) => [report.ym.slice(5) + " / " + String(day).padStart(2, "0"), "早午晚"[s] + "診", n(f), n(v), n(f + v), esc(code), esc(k)]), "compact") + "</details><details><summary>醫令數量核對　" + a.units.length + " 筆計薪來源</summary>" + grid(["代碼或歸類", "項目", "原始數量", "四捨五入"], a.units.map(([c, l, r, q]) => [esc(c), esc(l), esc(r), n(q)]), "compact") + '<p class="note">共讀取 ' + n(a.n) + " 筆醫令。一般針灸處理、配合埋線治療次數、預開單及指定的三種藥錠不另計抽成。</p></details>";
+    $("details").innerHTML = '<button class="back-summary" aria-label="返回醫師清單" data-act="summary">返回醫師清單</button><div class="subheading"><div><span class="kicker">個人核對</span><h2>' + esc(a.name) + "　" + dollars(a.gross) + ' 元</h2></div><label>切換醫師<select id="doctor">' + report.rows.map((v, i) => '<option value="' + i + '"' + (doctor === i ? " selected" : "") + ">" + esc(v.name) + "</option>").join("") + '</select></label></div><div class="proof"><b>人次核對</b><span>卡序 1　' + n(a.first) + "　＋　卡序 2–6　" + n(a.later) + "　－　協助開單　" + n(a.assists) + "　＝　實看　" + n(a.real) + " 人次</span></div>" + shiftTable(a.shifts) + "<details" + (window.matchMedia("(max-width:900px)").matches ? "" : " open") + '><summary>抽成與倒扣明細</summary><div class="breakdown">' + lines + '</div><p class="note">數量逐筆四捨五入後計薪。傷科處理原數量四捨五入為 ' + n(a.uncapped) + "，計薪 " + n(a.lines[18][1]) + "。E1MCSS 已併入高度複雜性傷科。</p>" + (a.tiers ? '<p class="note">自費傷科　' + a.tiers.map(([q, p], k) => n([1200, 1800, 2e3][k]) + " 元 × " + n(q) + " 人次 × " + n(p) + "%").join("、") + "</p>" : "") + "</details><details><summary>逐診明細　" + a.detail.length + " 個時段</summary>" + grid(["日期", "班別", "初診", "複診", "人次", "排班", "分類"], a.detail.map(([day, s, f, v, k, code]) => [report.ym.slice(5) + " / " + String(day).padStart(2, "0"), "早午晚"[s] + "診", n(f), n(v), n(f + v), esc(code), esc(k)]), "compact") + "</details><details><summary>醫令數量核對　" + a.units.length + " 筆計薪來源</summary>" + grid(["代碼或歸類", "項目", "原始數量", "四捨五入"], a.units.map(([c, l, r, q]) => [esc(c), esc(l), esc(r), n(q)]), "compact") + '<p class="note">共讀取 ' + n(a.n) + " 筆醫令。一般針灸處理、配合埋線治療次數、預開單及指定的三種藥錠不另計抽成。</p></details>";
+  }
+  function summaryCards(rows) {
+    const names = rows.map((r, i) => '<button data-person="' + i + '"><strong>' + esc(r.name) + "</strong><b>" + dollars(r.gross) + " 元</b><small>" + n(r.sessions) + " 節 · 實看 " + n(r.real) + " 人次 · 開單 " + n(r.assists) + " 人次</small>" + caret + "</button>").join("");
+    return '<div class="result-compact">' + names + '<button class="full" data-act="all-columns" aria-controls="all-columns" aria-expanded="false">展開完整彙總表</button></div>';
   }
   function renderReport() {
     const r = report, t = r.total, last = r.latest, tag = r.warnings.length ? "待核對" : r.complete ? "全月試算" : "期中試算";
@@ -392,7 +403,7 @@
     const metrics = [["開診節數", t.sessions, "節"], ["實際看診", t.real, "人次"], ["協助開單", t.assists, "人次"], ["醫令筆數", t.n, "筆"]];
     const status = '<section class="reportTop"><div><span class="chip">' + tag + "</span><small>" + r.ym + "-01 至 " + r.through + "</small><h2>" + dollars(t.gross) + ' <span>元</span></h2><small>未扣健保及其他個人款項</small></div><div class="metrics">' + metrics.map(([k, v, u]) => "<span>" + k + "<strong>" + n(v) + " <small>" + u + "</small></strong></span>").join("") + "</div></section>";
     const save = stage === 1 ? '<div class="saveBox"><label><input type="checkbox" id="confirm"><span>已核對統計期間、人次、計薪數量與金額。' + (!r.complete ? "這批僅存為期中試算。" : "本次僅儲存試算。") + (r.previous ? "同月資料會另存第 " + (r.previous + 1) + " 版。" : "") + '</span></label><button class="solid" data-act="save" disabled>儲存至試算表</button></div>' : '<div class="next"><b>後續作業</b><p>' + (!r.complete ? "月底最後一診結束後，請重新匯出全月報表，再試算及儲存。" : r.warnings.length ? "請先修正待核對項目，再重新匯入全月報表。" : "登入薪資簿管理總覽，選「核對全月試算」。切換醫師確認人次與抽成，逐位核對健保、其他加扣款與出診後再存草稿。若薪資簿已開啟，請先重新整理。") + '</p><a href="../signin/">前往薪資簿</a></div>';
-    shell(welcome + status + warnings + '<section class="panel results"><div class="subheading"><div><h2>醫師試算彙總</h2><p>點選姓名核對個別項目。金額單位為新臺幣。</p></div><div class="actions">' + back + '<button data-act="download">下載 Excel</button></div></div>' + table + '<div class="balance">卡序合計 ' + n(t.raw) + "　−　協助開單 " + n(t.assists) + "　＝　實看 " + n(t.real) + " 人次　<span>差額 " + n(t.raw - t.assists - t.real) + '</span></div></section><section class="panel" id="details"></section>' + save);
+    shell(welcome + status + warnings + '<section class="panel results" id="summary" tabindex="-1"><div class="subheading"><div><h2>醫師試算彙總</h2><p>點選姓名核對個別項目。金額單位為新臺幣。</p></div><div class="actions">' + back + '<button data-act="download">下載 Excel</button></div></div>' + summaryCards(r.rows) + '<div id="all-columns">' + table + '</div><div class="balance">卡序合計 ' + n(t.raw) + "　−　協助開單 " + n(t.assists) + "　＝　實看 " + n(t.real) + " 人次　<span>差額 " + n(t.raw - t.assists - t.real) + '</span></div></section><section class="panel" id="details"></section>' + save);
     displayDetail();
     window.scrollTo(0, 0);
   }
@@ -421,6 +432,18 @@
     const b = e.target.closest("button");
     if (!b || !active || working || b.disabled) return;
     const { act, person, clear, pick } = b.dataset;
+    if (act === "all-columns") {
+      const open = $("all-columns").classList.toggle("expanded");
+      b.setAttribute("aria-expanded", String(open));
+      b.textContent = open ? "收起完整彙總表" : "展開完整彙總表";
+      return;
+    }
+    if (act === "summary" || act === "to-progress") {
+      const target = $(act === "summary" ? "summary" : "progress");
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "start" });
+      return;
+    }
     if (person !== void 0) {
       doctor = +person;
       displayDetail();
