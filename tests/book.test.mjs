@@ -66,7 +66,9 @@ test('only approved presentation assets are public, with a content-addressed UI'
   let ui=0;
   for(const f of files) {
     const parent=f.parentPath.replaceAll('\\','/').replace(/\/$/,'');
-    if(parent.endsWith('/book/signin')) {
+    if(parent.endsWith('/book/month-end')) {
+      assert.match(f.name,/^(?:index\.html|close\.js|close\.css|reader\.js|sheet-core-0\.20\.3\.js|LICENSE-SheetJS\.txt)$/);
+    } else if(parent.endsWith('/book/signin')) {
       assert.match(f.name,/^(?:index\.html|portal\.js|portal\.css|herbs\.webp|icons\.webp)$/);
     } else {
       assert(parent.endsWith('/book'));

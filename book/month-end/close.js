@@ -1,0 +1,512 @@
+(() => {
+  // web/account.mjs
+  var endpoint = "https://script.google.com/macros/s/AKfycbw18-EPS43_Bh74M2hzcaMmayfmkwT0dMOy-AFTMR4zCDqesK4fl8fu5g7rk0f2DePTRw/exec";
+  var client = "148377578736-qm9mnpt69qg009ksfqgvujl0s05dqn7l.apps.googleusercontent.com";
+  var id = (k) => document.getElementById(k);
+  var clientKey = "";
+  var session = "";
+  var epoch = 0;
+  var expiry;
+  async function post(payload, leaving = false) {
+    const ctrl = new AbortController(), timeout = setTimeout(() => ctrl.abort(), 44e3);
+    try {
+      const response = await fetch(endpoint, { method: "POST", body: JSON.stringify(payload), headers: { "Content-Type": "text/plain;charset=UTF-8" }, mode: "cors", credentials: "omit", cache: "no-store", redirect: "follow", referrerPolicy: "no-referrer", signal: ctrl.signal, keepalive: leaving });
+      const u = new URL(response.url);
+      if (!response.ok || u.protocol !== "https:" || !["script.google.com", "script.googleusercontent.com"].includes(u.hostname)) throw Error();
+      return await response.json();
+    } catch {
+      throw Error(payload.command?.step === "save" ? "連線中斷，儲存狀態不明。請先查看已存試算，避免重複送出。" : "無法連線到薪資簿，請稍後重試。");
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  function endSession() {
+    const old = { action: "logout", session, clientKey };
+    epoch++;
+    clearTimeout(expiry);
+    session = clientKey = "";
+    try {
+      window.google?.accounts?.id?.disableAutoSelect();
+    } catch {
+    }
+    if (old.session) post(old, true).catch(() => {
+    });
+  }
+  async function query(step, ym2, args = {}, expire) {
+    const mark = epoch;
+    if (!session) throw Error("請先登入");
+    const data = await post({ action: "query", clientKey, session, command: { op: "monthClose", step, ym: ym2, ...args } });
+    if (mark !== epoch) throw Error("登入已結束");
+    if (!data.ok) {
+      if (data.kind === "input" && typeof data.message === "string") throw Error(data.message);
+      expire("登入已失效或服務已更新，請重新登入。");
+      throw Error("登入已結束");
+    }
+    return data.data;
+  }
+  async function signIn(ready, finish) {
+    const mark = ++epoch;
+    const status = (m) => {
+      if (id("message")) id("message").textContent = m;
+    };
+    const fail2 = (m) => {
+      if (epoch === mark) finish(m);
+    };
+    if (self !== top || !isSecureContext || /Line\/|FBAN\/|FBAV\/|FB_IAB\/|MicroMessenger|;\s*wv\)/i.test(navigator.userAgent)) {
+      fail2("請將此網址貼到電腦的 Chrome、Edge 或 Safari 再登入。");
+      return;
+    }
+    try {
+      clientKey = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
+      const [challenge] = await Promise.all([post({ action: "begin", clientKey }), new Promise((yes, no) => {
+        const s = document.createElement("script");
+        s.src = "https://accounts.google.com/gsi/client";
+        const timeout = setTimeout(() => no(Error("Google 登入載入逾時。")), 16e3);
+        s.onload = () => {
+          clearTimeout(timeout);
+          yes();
+        };
+        s.onerror = () => {
+          clearTimeout(timeout);
+          no(Error("Google 登入無法載入。"));
+        };
+        document.head.append(s);
+      })]);
+      if (mark !== epoch) return;
+      if (!challenge.ok || !/^[0-9a-f]{64}$/.test(challenge.nonce)) throw Error();
+      let once = challenge.nonce;
+      const g = window.google.accounts.id;
+      g.initialize({ client_id: client, nonce: once, auto_select: false, button_auto_select: false, ux_mode: "popup", callback: async (r) => {
+        if (epoch !== mark || !r.credential || !once) return;
+        clearTimeout(expiry);
+        const nonce = once;
+        once = "";
+        id("google").replaceChildren();
+        status("正在確認管理者權限…");
+        try {
+          const x = await post({ action: "signin", credential: r.credential, clientKey, nonce });
+          if (epoch !== mark) return;
+          if (!x.ok || !/^[a-f0-9]{64}$/.test(x.session)) return fail2("行政月結限管理者使用，請選擇已授權的 Google 帳號。");
+          session = x.session;
+          if (x.data?.admin !== true) return fail2("行政月結限管理者使用。醫師請返回薪資簿查詢個人明細。");
+          expiry = setTimeout(() => finish("已登出。登入時間已到，請重新登入。"), 29 * 6e4);
+          await ready(x.data?.duty?.today);
+        } catch {
+          fail2("無法開啟行政作業，請重新登入或稍後再試。");
+        }
+      } });
+      const el = id("google");
+      g.renderButton(el, { type: "standard", theme: "outline", text: "signin_with", size: "large", shape: "rectangular", locale: "zh_TW", width: Math.max(200, Math.min(336, el.clientWidth - 4)) });
+      status("僅限管理者，醫師請從薪資簿入口登入。");
+      expiry = setTimeout(() => fail2("登入等待逾時，請重新登入。"), 26e4);
+      setTimeout(() => {
+        if (once && !el.childElementCount) fail2("Google 按鈕載入失敗，請用電腦瀏覽器重新登入。");
+      }, 1e4);
+    } catch {
+      fail2("登入服務暫時無法使用，請重新登入。");
+    }
+  }
+
+  // web/reports.mjs
+  var labels = { schedule: "門診時刻表", monthly: "就診月報", am: "早診", pm: "午診", eve: "晚診", med: "醫令清單" };
+  var shifts = ["am", "pm", "eve"];
+  var fail = (m) => {
+    throw new Error(m);
+  };
+  var check = (b, m) => {
+    if (!b) fail(m);
+  };
+  function collect(reports, ym2, people) {
+    const keys = /* @__PURE__ */ new Map(), med = /* @__PURE__ */ new Map(), names = Object.values(people);
+    check(names.length > 0 && new Set(names).size === names.length, "請核對醫師名冊");
+    for (const r of reports) {
+      check(r.ym === ym2, "請核對月份");
+      if (r.key === "med") {
+        check(names.includes(r.doctor), r.doctor + " 不在本月醫師名冊");
+        check(!med.has(r.doctor), r.doctor + " 醫令重複");
+        med.set(r.doctor, r);
+      } else {
+        check(!keys.has(r.key), labels[r.key] + " 重複");
+        check(Object.keys(r.rows).length === names.length && names.every((n2) => Object.hasOwn(r.rows, n2)), labels[r.key] + " 與醫師名冊不一致");
+        keys.set(r.key, r);
+      }
+    }
+    for (const k of ["schedule", "monthly", ...shifts]) check(keys.has(k), "缺少" + labels[k]);
+    const through = keys.get("am").through;
+    check(reports.every((r) => !r.through || r.through === through), "各時段與醫令清單的期間不同，請統一截止日");
+    const monthly = keys.get("monthly");
+    check(!monthly.monthStamp || monthly.monthStamp === through, "就診月報檔名與其他報表截止日不同");
+    const doctors = Object.entries(people).map(([id2, name]) => {
+      const m = med.get(name);
+      check(m, "缺少 " + name + " 的醫令清單");
+      return {
+        id: id2,
+        schedule: keys.get("schedule").rows[name],
+        pairs: monthly.rows[name],
+        cards: shifts.map((k) => keys.get(k).rows[name]),
+        n: m.n,
+        orders: m.orders
+      };
+    });
+    return { ym: ym2, through, doctors };
+  }
+
+  // web/close.mjs
+  var $ = (id2) => document.getElementById(id2);
+  var content = $("content");
+  var firstScreen = content.innerHTML;
+  var notice = $("alerts");
+  var esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  var fmt = new Intl.NumberFormat("zh-TW", { maximumFractionDigits: 2 });
+  var cash = new Intl.NumberFormat("zh-TW", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  var n = (x) => fmt.format(x);
+  var dollars = (x) => cash.format(x);
+  var caret = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>';
+  var upload = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4M12 3v13M6 9l6-6 6 6"/></svg>';
+  var done = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>';
+  var steps = ["上傳報表", "核對試算", "儲存結果"];
+  var active = false;
+  var generation = 0;
+  var working = false;
+  var worker;
+  var abortJob;
+  var info;
+  var ym;
+  var batch;
+  var report;
+  var pending;
+  var stage = 0;
+  var doctor = 0;
+  var files = /* @__PURE__ */ new Map();
+  var tiers = /* @__PURE__ */ new Map();
+  function showError(m) {
+    notice.textContent = m;
+    notice.hidden = !m;
+    if (m) notice.focus();
+  }
+  function work(text = "") {
+    working = !!text;
+    $("busy").hidden = !text;
+    $("busy").textContent = text;
+    content.inert = working;
+    content.setAttribute("aria-busy", String(working));
+  }
+  async function run(text, fn) {
+    if (!active || working) return;
+    const g = generation;
+    showError("");
+    work(text);
+    try {
+      await fn();
+    } catch (e) {
+      if (active && generation === g) showError(e.message || "操作未完成，請重試。");
+    } finally {
+      if (generation === g) work();
+    }
+  }
+  function wipe() {
+    batch = report = pending = null;
+    files.clear();
+    tiers.clear();
+    stage = doctor = 0;
+  }
+  function logout(msg = "已登出，這個分頁的檔案和試算資料已清除。") {
+    active = false;
+    generation++;
+    abortJob?.();
+    worker?.terminate();
+    worker = null;
+    endSession();
+    info = null;
+    ym = "";
+    wipe();
+    work();
+    showError("");
+    content.innerHTML = firstScreen;
+    $("message").textContent = msg;
+    $("logout").hidden = true;
+    $("retry").hidden = false;
+    $("retry").onclick = () => location.reload();
+    window.scrollTo(0, 0);
+  }
+  $("logout").onclick = () => logout();
+  window.addEventListener("pagehide", () => logout());
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) location.reload();
+  });
+  async function request(step, params = {}) {
+    const x = await query(step, ym, params, logout);
+    if (!active) throw Error("登入已結束");
+    return x;
+  }
+  function job(data) {
+    return new Promise((yes, no) => {
+      const w = worker || (worker = new Worker("reader.js?v=656919f5279a"));
+      function finish() {
+        clearTimeout(timer);
+        abortJob = null;
+        w.onmessage = w.onerror = null;
+      }
+      const fail2 = () => {
+        finish();
+        w.terminate();
+        worker = null;
+        no(Error("報表處理失敗，請確認檔案完整並重新選取。"));
+      };
+      const timer = setTimeout(fail2, 25e3);
+      abortJob = fail2;
+      w.onerror = fail2;
+      w.onmessage = (e) => {
+        finish();
+        if (e.data.ok) yes(e.data.value);
+        else no(Error(e.data.error));
+      };
+      w.postMessage(data, data.bytes ? [data.bytes] : []);
+    });
+  }
+  var monthSelect = () => {
+    const [y, m] = info.today.split("-").map(Number), opts = [];
+    for (let j = 0; j < 36; j++) {
+      const k = new Date(Date.UTC(y, m - j - 1, 1)).toISOString().slice(0, 7);
+      opts.push('<option value="' + k + '" ' + (k === ym ? "selected" : "") + ">" + (+k.slice(0, 4) - 1911) + " 年 " + Number(k.slice(5)) + " 月（" + k + "）</option>");
+    }
+    return '<label class="month">薪資月份<select id="period" ' + (stage ? "disabled" : "") + ">" + opts.join("") + "</select></label>";
+  };
+  function shell(body) {
+    content.innerHTML = '<div class="heading"><div><span class="kicker">管理者專區</span><h1>行政月結</h1></div>' + monthSelect() + '</div><ol class="steps">' + steps.map((t, i) => '<li class="' + (stage >= i ? "reached" : "") + '" ' + (stage === i ? 'aria-current="step"' : "") + "><span>" + (stage > i ? done : i + 1) + "</span>" + t + "</li>").join("") + "</ol>" + body;
+  }
+  function currentHistory() {
+    const L = info.latest;
+    return L ? '<div class="prior"><span><strong>第 ' + n(L.rev) + " 版　" + esc(L.status) + "</strong><small>截至 " + esc(L.through) + "　／　" + dollars(L.gross) + ' 元</small></span><button data-act="history">查看已存試算</button></div>' : "";
+  }
+  var rowKey = (r) => r.key === "med" ? "med-" + Object.entries(info.people).find(([, a]) => a === r.doctor)?.[0] : r.key;
+  function entry(key, title, example) {
+    const file = files.get(key);
+    return '<div class="fileRow ' + (file ? "filled" : "") + '"><span class="flag">' + (file ? done : "") + '</span><div class="grow"><b>' + esc(title) + "</b><small>" + esc(file ? file.file + (file.n !== void 0 ? "　·　" + n(file.n) + " 筆" : "") : example) + '</small></div><button class="small" data-pick="' + key + '" aria-label="' + (file ? "更換" : "選擇") + esc(title) + '">' + (file ? "更換" : "選檔") + "</button>" + (file ? '<button class="remove" data-clear="' + key + '" aria-label="移除' + esc(title) + '" title="移除' + esc(title) + '">×</button>' : "") + "</div>";
+  }
+  function section(order, title, explain, rows) {
+    return '<section class="group"><div class="groupHead"><h3><small>' + order + "</small>" + title + "</h3><span>" + explain + "</span></div>" + rows + "</section>";
+  }
+  function serviceTiers() {
+    let out = "";
+    for (const [key, f] of files) {
+      if (f.key !== "med") continue;
+      const q = f.orders.reduce((s, [code, x]) => s + (code === "SELF" ? Math.round(x) : 0), 0);
+      if (!q) continue;
+      if (!tiers.has(key)) tiers.set(key, [["", ""], ["", ""], ["", ""]]);
+      const t = tiers.get(key);
+      out += '<fieldset class="tiers"><legend>' + esc(f.doctor) + "　自費傷科 " + q + " 人次</legend><p>請依實收金額填入人次與百分比，未使用的級距留白。</p>" + [1200, 1800, 2e3].map((rate, i) => "<div><b>" + n(rate) + " 元</b>" + ["人次", "比例 %"].map((lbl, k) => "<label>" + lbl + '<input type="number" data-tier="' + key + "," + i + "," + k + '" min="0" step="' + (k ? "0.01" : "1") + '" value="' + esc(t[i][k]) + '"></label>').join("") + "</div>").join("") + "</fieldset>";
+    }
+    return out;
+  }
+  var accept = 'accept=".xls,.ods,.xlsx"';
+  function renderFiles() {
+    stage = 0;
+    const people = Object.entries(info.people), size = people.length + 5, ready = files.size === size, med = Array.from(files.values()).filter((f) => f.key === "med");
+    const periods = Array.from(new Set(Array.from(files.values()).map((f) => f.through || f.monthStamp).filter(Boolean)));
+    const [yy, mm] = ym.split("-").map(Number), end = new Date(Date.UTC(yy, mm, 0)).getUTCDate(), mark = String(yy - 1911) + ym.slice(5) + end;
+    const mismatch = periods.length > 1, through = periods[0];
+    const list = section("01", "門診時刻表", "核對整月實際排班", entry("schedule", "全院班表", "DRSCH_" + mark + ".ods")) + section("02", "就診月報", "按日及班別區分初診、複診", entry("monthly", "全部醫師", "month_" + mark + ".xls")) + section("03", "卡序與科別", "早、午、晚各一份", shifts.map((k) => entry(k, labels[k], "全部醫師_" + mark + labels[k] + ".xls")).join("")) + section("04", "醫令清單", "含小計與總計，每人一份", people.map(([id2, name]) => entry("med-" + id2, name, "MedRep1_" + mark + name + ".xls")).join("")) + serviceTiers();
+    const header = '<div class="drop" id="drop"><span class="uploadIcon">' + upload + '</span><div class="grow"><b>拖曳報表到這裡</b><small>支援 XLS、ODS、XLSX，每份限 5 MB。可分批加入。</small></div><button class="solid" data-act="pick">一次選取全部檔案</button></div><input type="file" id="allFiles" multiple hidden ' + accept + '><input type="file" id="oneFile" hidden ' + accept + ">";
+    const missing = ["schedule", "monthly", ...shifts].filter((k) => !files.has(k)).map((k) => labels[k]);
+    const names = people.filter(([id2]) => !files.has("med-" + id2)).map(([, name]) => name);
+    if (names.length) missing.push("醫令清單（" + names.join("、") + "）");
+    const right = '<aside><section class="panel status"><div class="count"><h2>報表進度</h2><strong>' + files.size + " / " + size + '</strong></div><progress value="' + files.size + '" max="' + size + '"></progress><dl><dt>統計起日</dt><dd>' + ym + "-01</dd><dt>截止日</dt><dd>" + esc(mismatch ? "日期不一致" : through || "待讀取") + "</dd><dt>醫令清單</dt><dd>" + med.length + " / " + people.length + " 人</dd></dl>" + (mismatch ? '<p class="warning">報表的截止日不同，請核對 ' + esc(periods.join("、")) + "。</p>" : ready ? '<p class="ready">' + (through?.endsWith("-" + end) ? "已收齊全月報表，請核對最後一診。" : "期中資料僅供試算，月底請換用全月報表。") + "</p>" : '<div class="missing"><b>尚缺資料</b><p>' + esc(missing.join("、")) + "</p></div>") + '<button class="solid full" data-act="preview" ' + (!ready || mismatch ? "disabled" : "") + ">開始試算" + caret + "</button>" + (files.size ? '<button class="clear" data-act="reset">清空本次選檔</button>' : "") + "</section>" + currentHistory() + '<details class="tips" open><summary>匯出前核對</summary><p>從當月 1 日起算，三份卡序與醫令清單的截止日須一致。月報須包含全院總計。</p><p>卡序檔名請標明早診、午診或晚診，或分別點選對應欄位。若有自費傷科，請備妥級距與抽成比例。</p><p>原始檔留在本機。系統只送出計薪所需的彙總數量和班別資料。</p></details></aside>';
+    shell('<div class="workspace"><div class="panel upload">' + header + list + "</div>" + right + "</div>");
+    const drop = $("drop");
+    ["dragenter", "dragover"].forEach((name) => drop.addEventListener(name, (e) => {
+      e.preventDefault();
+      drop.classList.add("over");
+    }));
+    drop.ondragleave = () => drop.classList.remove("over");
+    drop.ondrop = (e) => {
+      e.preventDefault();
+      drop.classList.remove("over");
+      loadFiles([...e.dataTransfer.files]);
+    };
+  }
+  function loadFiles(list, slot = "") {
+    if (!list.length || working) return;
+    run("正在檢查報表…", async () => {
+      if (list.length > Object.keys(info.people).length + 5 || slot && list.length !== 1) throw Error("選取檔案過多，請確認沒有跨月或重複。");
+      const next = new Map(files), picked = /* @__PURE__ */ new Set();
+      for (const [i, f] of list.entries()) {
+        if (f.size > 5242880) throw Error("單一檔案超過 5 MB，請匯出原始報表。");
+        work("讀取第 " + (i + 1) + " / " + list.length + " 份報表…");
+        const bytes = await f.arrayBuffer();
+        if (!active) return;
+        let rec;
+        try {
+          rec = await job({ action: "parse", bytes, filename: f.name, ym, slot: slot.split("-")[0] });
+        } catch (e) {
+          throw Error(f.name + "　" + e.message);
+        }
+        if (!active) return;
+        const name = rowKey(rec);
+        if (name === "med-undefined") throw Error(f.name + "　醫師不在當月名冊，請確認帳號與醫師姓名。");
+        if (slot && slot !== name) throw Error(f.name + "　清單內的醫師與選取的醫師不符。");
+        if (picked.has(name) || !slot && next.has(name)) throw Error(f.name + "　重複上傳。這批尚未加入，請移除重複檔或點選單列「更換」。");
+        if (rec.rows && (Object.keys(rec.rows).length !== Object.keys(info.people).length || Object.values(info.people).some((w) => !Object.hasOwn(rec.rows, w)))) throw Error(f.name + "　醫師名冊與薪資簿不符，請核對全部醫師。");
+        next.set(name, { ...rec, file: f.name });
+        picked.add(name);
+      }
+      if (!active) return;
+      for (const key of picked) tiers.delete(key);
+      files = next;
+      batch = report = pending = null;
+      renderFiles();
+    });
+  }
+  async function preview() {
+    const b = collect([...files.values()], ym, info.people);
+    for (const row of b.doctors) if (tiers.has("med-" + row.id)) row.tiers = tiers.get("med-" + row.id).map((v) => v.map((x) => x === "" ? 0 : Number(x)));
+    const result = await request("preview", { batch: b });
+    batch = b;
+    report = result;
+    pending = null;
+    doctor = 0;
+    stage = result.same ? 2 : 1;
+    if (result.latest) info.latest = result.latest;
+    renderReport();
+  }
+  function grid(head, rows, extra = "", foot) {
+    return '<div class="hscroll" tabindex="0"><table class="' + extra + '"><thead><tr>' + head.map((x) => '<th scope="col">' + esc(x) + "</th>").join("") + "</tr></thead><tbody>" + rows.map((r) => "<tr>" + r.map((x, i) => i ? "<td>" + x + "</td>" : '<th scope="row">' + x + "</th>").join("") + "</tr>").join("") + "</tbody>" + (foot ? "<tfoot><tr>" + foot.map((x) => "<td>" + x + "</td>").join("") + "</tr></tfoot>" : "") + "</table></div>";
+  }
+  function displayDetail() {
+    const a = report.rows[doctor];
+    const sums = [["開診與開單", 0, 2], ["看診抽成", 2, 17], ["醫令加成與倒扣", 17, 30]];
+    const lines = sums.map(([title, x, y]) => "<section><h4>" + title + "</h4>" + grid(["項目", "數量", "單價", "金額"], a.lines.slice(x, y).map(([label, q, p, f]) => [esc(label), n(q), typeof p === "number" ? n(p) : esc(p), dollars(f)]), "charges") + "</section>").join("");
+    $("details").innerHTML = '<div class="subheading"><div><span class="kicker">個人核對</span><h2>' + esc(a.name) + "　" + dollars(a.gross) + ' 元</h2></div><label>切換醫師<select id="doctor">' + report.rows.map((v, i) => '<option value="' + i + '"' + (doctor === i ? " selected" : "") + ">" + esc(v.name) + "</option>").join("") + '</select></label></div><div class="proof"><b>人次核對</b><span>卡序 1　' + n(a.first) + "　＋　卡序 2–6　" + n(a.later) + "　－　協助開單　" + n(a.assists) + "　＝　實看　" + n(a.real) + " 人次</span></div>" + grid(["班別", "開診節數", "原純藥", "協助開單", "實看人次", "基本抽成", "欠單另列"], a.shifts.map((k) => [esc(k.label), n(k.sessions), n(k.rawDrug), n(k.assists), n(k.real), dollars(k.basic), n(k.unfilled)]), "compact") + '<details open><summary>抽成與倒扣明細</summary><div class="breakdown">' + lines + '</div><p class="note">數量逐筆四捨五入後計薪。傷科處理原數量四捨五入為 ' + n(a.uncapped) + "，計薪 " + n(a.lines[18][1]) + "。E1MCSS 已併入高度複雜性傷科。</p>" + (a.tiers ? '<p class="note">自費傷科　' + a.tiers.map(([q, p], k) => n([1200, 1800, 2e3][k]) + " 元 × " + n(q) + " 人次 × " + n(p) + "%").join("、") + "</p>" : "") + "</details><details><summary>逐診明細　" + a.detail.length + " 個時段</summary>" + grid(["日期", "班別", "初診", "複診", "人次", "排班", "分類"], a.detail.map(([day, s, f, v, k, code]) => [report.ym.slice(5) + " / " + String(day).padStart(2, "0"), "早午晚"[s] + "診", n(f), n(v), n(f + v), esc(code), esc(k)]), "compact") + "</details><details><summary>醫令數量核對　" + a.units.length + " 筆計薪來源</summary>" + grid(["代碼或歸類", "項目", "原始數量", "四捨五入"], a.units.map(([c, l, r, q]) => [esc(c), esc(l), esc(r), n(q)]), "compact") + '<p class="note">共讀取 ' + n(a.n) + " 筆醫令。一般針灸處理、配合埋線治療次數、預開單及指定的三種藥錠不另計抽成。</p></details>";
+  }
+  function renderReport() {
+    const r = report, t = r.total, last = r.latest, tag = r.warnings.length ? "待核對" : r.complete ? "全月試算" : "期中試算";
+    const cols = (a) => [n(a.sessions), n(a.real), n(a.assists), dollars(a.sessionPay), dollars(a.assistPay), dollars(a.basic), dollars(a.gain), dollars(a.loss), "<b>" + dollars(a.gross) + "</b>"];
+    const table = grid(["醫師", "節數", "實看", "開單", "開診費", "開單抽成", "基本抽成", "醫令加成", "倒扣", "試算合計"], r.rows.map((v, i) => ['<button class="name" data-person="' + i + '">' + esc(v.name) + "</button>", ...cols(v)]), "overview", ["全體合計", ...cols(t)]);
+    const back = '<button data-act="back">' + (files.size ? "返回修改檔案" : "返回上傳報表") + "</button>";
+    const welcome = stage === 2 ? '<section class="saved"><div><b>' + done + (r.history ? "已儲存的試算" : r.same ? "這批資料已儲存，沿用原版" : "已儲存至「月結試算」") + "　／　第 " + n(last.rev) + " 版</b><p>" + esc(last.stamp) + "　試算獨立留存，未發布薪資或寄信。</p></div>" + (!r.history ? '<button data-act="history">查看已存試算</button>' : "") + (last.url && /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[\w-]+\/edit#gid=\d+&range=A\d+$/.test(last.url) ? '<a href="' + esc(last.url) + '" target="_blank" rel="noopener noreferrer">開啟試算表</a>' : "") + "</section>" : "";
+    const warnings = r.warnings.length ? '<section class="warning"><b>請先核對</b><ul>' + r.warnings.map((t2) => "<li>" + esc(t2) + "</li>").join("") + "</ul>可存為待核對紀錄，請勿作為正式薪資。</section>" : "";
+    const metrics = [["開診節數", t.sessions, "節"], ["實際看診", t.real, "人次"], ["協助開單", t.assists, "人次"], ["醫令筆數", t.n, "筆"]];
+    const status = '<section class="reportTop"><div><span class="chip">' + tag + "</span><small>" + r.ym + "-01 至 " + r.through + "</small><h2>" + dollars(t.gross) + ' <span>元</span></h2><small>未扣健保及其他個人款項</small></div><div class="metrics">' + metrics.map(([k, v, u]) => "<span>" + k + "<strong>" + n(v) + " <small>" + u + "</small></strong></span>").join("") + "</div></section>";
+    const save = stage === 1 ? '<div class="saveBox"><label><input type="checkbox" id="confirm"><span>已核對統計期間、人次、計薪數量與金額。' + (!r.complete ? "這批僅存為期中試算。" : "本次僅儲存試算。") + (r.previous ? "同月資料會另存第 " + (r.previous + 1) + " 版。" : "") + '</span></label><button class="solid" data-act="save" disabled>儲存至試算表</button></div>' : '<div class="next"><b>後續作業</b><p>' + (!r.complete ? "月底最後一診結束後，請重新匯出全月報表，再試算及儲存。" : "請在薪資簿逐人核對健保和其他加扣款，再建立草稿。開診、開單金額請勿重複列入。") + '</p><a href="../signin/">前往薪資簿</a></div>';
+    shell(welcome + status + warnings + '<section class="panel results"><div class="subheading"><div><h2>醫師試算彙總</h2><p>點選姓名核對個別項目。金額單位為新臺幣。</p></div><div class="actions">' + back + '<button data-act="download">下載 Excel</button></div></div>' + table + '<div class="balance">卡序合計 ' + n(t.raw) + "　−　協助開單 " + n(t.assists) + "　＝　實看 " + n(t.real) + " 人次　<span>差額 " + n(t.raw - t.assists - t.real) + '</span></div></section><section class="panel" id="details"></section>' + save);
+    displayDetail();
+    window.scrollTo(0, 0);
+  }
+  async function resetPeriod(key) {
+    const x = await query("open", key, {}, logout);
+    if (!active) return;
+    if (x?.ym !== key || !x.people || !Object.keys(x.people).length) throw Error("無法讀取醫師名冊，請確認班表。");
+    info = x;
+    ym = key;
+    wipe();
+    renderFiles();
+  }
+  async function download() {
+    const bytes = await job({ action: "export", report });
+    if (!active) return;
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "醫師薪資試算_" + report.through + (report.history || stage === 2 ? "_第" + report.latest.rev + "版" : "_預覽") + ".xlsx";
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 6e4);
+  }
+  content.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || !active || working || b.disabled) return;
+    const { act, person, clear, pick } = b.dataset;
+    if (person !== void 0) {
+      doctor = +person;
+      displayDetail();
+      $("details").scrollIntoView({ block: "start" });
+      return;
+    }
+    if (clear) {
+      files.delete(clear);
+      tiers.delete(clear);
+      report = batch = null;
+      showError("");
+      renderFiles();
+      return;
+    }
+    if (pick) {
+      pending = pick;
+      $("oneFile").click();
+      return;
+    }
+    if (act === "pick") return $("allFiles").click();
+    if (act === "reset" && window.confirm("清空本頁選取的報表與尚未儲存的試算？已儲存的版本會保留。")) {
+      wipe();
+      showError("");
+      renderFiles();
+      return;
+    }
+    if (act === "preview") return run("逐位核對人次、抽成與倒扣…", preview);
+    if (act === "history") return run("正在讀取已儲存的試算…", async () => {
+      const x = await request("history");
+      report = x;
+      info.latest = x.latest;
+      stage = 2;
+      doctor = 0;
+      renderReport();
+    });
+    if (act === "back") {
+      stage = 0;
+      batch = report = null;
+      showError("");
+      renderFiles();
+      window.scrollTo(0, 0);
+      return;
+    }
+    if (act === "download") return run("正在產生 Excel 核對表…", download);
+    if (act === "save" && stage === 1 && batch && report && !report.history && $("confirm").checked) {
+      return run("正在寫入並回讀試算紀錄，請勿關閉分頁…", async () => {
+        const x = await request("save", { batch, digest: report.digest, previous: report.previous, confirmed: true });
+        info.latest = report.latest = x.latest;
+        report.same = x.same;
+        stage = 2;
+        batch = null;
+        renderReport();
+      });
+    }
+  });
+  content.addEventListener("input", (e) => {
+    const field = e.target;
+    if (!active || working || !field.dataset.tier) return;
+    const [key, i, k] = field.dataset.tier.split(",");
+    tiers.get(key)[i][k] = field.value;
+  });
+  content.addEventListener("change", (e) => {
+    if (!active || working) return;
+    const f = e.target;
+    if (f.id === "confirm") content.querySelector('[data-act="save"]').disabled = !f.checked;
+    if (f.id === "doctor") {
+      doctor = +f.value;
+      displayDetail();
+    }
+    if (f.id === "allFiles" || f.id === "oneFile") {
+      const list = [...f.files], key = f.id === "oneFile" ? pending : "";
+      f.value = "";
+      pending = null;
+      loadFiles(list, key);
+    }
+    if (f.id === "period") {
+      const key = f.value;
+      f.value = ym;
+      if (key !== ym && (!files.size || window.confirm("切換月份會移除本次選檔，已儲存的資料會保留。是否繼續？"))) run("讀取所選月份…", () => resetPeriod(key));
+    }
+  });
+  document.addEventListener("dragover", (e) => e.preventDefault());
+  document.addEventListener("drop", (e) => e.preventDefault());
+  signIn(async (today) => {
+    active = true;
+    generation++;
+    $("logout").hidden = false;
+    const [y, m, d] = String(today || "").split("-").map(Number);
+    if (!y || !m || !d) throw Error();
+    const key = new Date(Date.UTC(y, m - (d <= 7 ? 2 : 1), 1)).toISOString().slice(0, 7);
+    await resetPeriod(key);
+  }, logout);
+})();
