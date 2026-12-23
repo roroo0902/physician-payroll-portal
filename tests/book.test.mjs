@@ -106,6 +106,9 @@ test('Google sign-in requests account selection and sends proof only in a POST b
   assert.doesNotMatch(js,/window\.localStorage|sessionStorage|document\.cookie|(?:access|refresh)_token|client_secret|location\.(?:search|hash)|console\.log|[.]innerHTML\s*=\s*result\./);
   assert.match(js,/const prefs=new Map\(\)/);
   assert.match(js,/prefs\.clear\(\)/);
+  assert(js.includes("fixed=home+'signin/'"));
+  assert(js.includes('navigator.clipboard.writeText(fixed)'));
+  assert(js.indexOf('if(needsBrowser())return')>=0&&js.indexOf('if(needsBrowser())return')<js.indexOf("apiCall({action:'begin'"));
   const assets=[...html.matchAll(/(?:href|src)="(portal\.(?:css|js))\?v=([\da-f]{12})"/g)].map(m=>[m[2],m[1]]);
   assert.equal(assets.length,2);
   for(const [url,file] of assets){

@@ -13,6 +13,7 @@ function loginPage(){
  return '<article class="login"><main><div class="gate"><div>瑞恩中醫診所</div><h1>醫師薪資簿</h1></div>'+
   '<section><div class="line">'+pic(3)+'<div><h2>Google 帳號登入</h2><small>請選擇診所登記的帳號</small></div></div>'+
   '<div id="google-button"></div><p id="login-status" role="status" aria-live="polite">正在準備登入…</p>'+
+  '<button class="btn" id="browser-copy" type="button" hidden>複製登入網址</button><p id="browser-address" hidden></p>'+
   '<button class="btn" id="retry" type="button" hidden>重新登入</button>'+
   '<a class="row" href="'+home+'" rel="noreferrer">返回薪資簿入口</a></section>'+
   '<div class="caption">'+icon('lock')+'薪資僅供本人及授權管理者查閱</div></main></article>'
@@ -52,10 +53,37 @@ function loadButton(){
   document.head.appendChild(s)
  })
 }
+function needsBrowser(){
+ const ua=navigator.userAgent
+ const apple=/iP(hone|od|ad)/i.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
+ const embedded=/Line\/|FBAN\/|FBAV\/|FB_IAB\/|MicroMessenger|Instagram|;\s*wv\)/i.test(ua)||
+   (apple&&/AppleWebKit/i.test(ua)&&!/Safari\/|CriOS\/|FxiOS\/|EdgiOS\/|OPiOS\//i.test(ua)&&!navigator.standalone)
+ if(!embedded)return false
+ const browser=apple?'Safari':'預設瀏覽器'
+ statusLogin(apple?'請點右下角的指南針，或將登入網址貼到 Safari。':'請在 App 選單選「使用預設瀏覽器開啟」，再登入 Google。')
+ const btn=el('browser-copy'),addr=el('browser-address'),fixed=home+'signin/'
+ btn.hidden=false
+ btn.onclick=async()=>{
+  try{
+   await navigator.clipboard.writeText(fixed)
+   addr.hidden=true
+   statusLogin('已複製。請在'+browser+'貼上網址。')
+  }catch{
+   statusLogin('請長按下方網址複製，貼到'+browser+'後登入。')
+   addr.textContent=fixed
+   addr.hidden=false
+   const selection=window.getSelection(),range=document.createRange()
+   range.selectNodeContents(addr)
+   if(selection){selection.removeAllRanges();selection.addRange(range)}
+  }
+ }
+ return true
+}
 async function prepareGmail(){
  if(initialised){statusLogin(ended?'已登出。本頁的薪資資料已清除。':'驗證已結束。',true);return}
  initialised=true
  if(window.top!==window.self||!window.isSecureContext){statusLogin('請在 Safari 或其他瀏覽器開啟薪資簿。',true);return}
+ if(needsBrowser())return
  try{
   key=[...crypto.getRandomValues(new Uint8Array(32))].map(x=>x.toString(16).padStart(2,'0')).join('')
   const marker=serial
@@ -73,8 +101,12 @@ async function prepareGmail(){
     call()
   }})
   const node=el('google-button')
-  g.renderButton(node,{type:'standard',theme:'outline',text:'signin_with',size:'large',shape:'rectangular',locale:'zh_TW',width:Math.min(Math.max(204,node.clientWidth-4),350)})
-  statusLogin('已登入多個帳號時，請選擇本人登記的 Gmail 或診所帳號。')
+  g.renderButton(node,{type:'standard',theme:'outline',text:'signin_with',size:'large',shape:'rectangular',locale:'zh_TW',width:Math.min(Math.max(200,node.clientWidth-20),350)})
+  statusLogin('已登入多個帳號？按上方按鈕即可選擇其他帳號，無須先登出。')
+  setTimeout(()=>{
+   if(serial===marker&&once&&!busy&&!node.childElementCount)
+    statusLogin('Google 登入按鈕未載入。請重新登入，或在一般瀏覽器開啟。',true)
+  },12000)
   expireTimer=setTimeout(()=>{once='';statusLogin('登入已逾時，請重新開始。',true)},270000)
  }catch{statusLogin('暫時無法連線至登入服務。請重新登入或返回入口。',true)}
 }
