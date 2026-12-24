@@ -433,6 +433,45 @@ function checkedTrial(report,month,people,batch){
  return r
 }
 
+// Only called after checkedTrial has verified all line amounts and group totals.
+// The private service supplies canonical labels. Never pass arbitrary ledger
+// labels, extra columns, raw orders or unused personal settings to a doctor.
+function commissionDetail_(a,labels){
+ const ok=v=>{if(!v)throw Error('抽成細項待核對')}
+ const count=n=>Number.isSafeInteger(n)&&n>=0
+ const cents=n=>Math.round(n*100)
+ const lines=a.lines.map((line,j)=>{
+  const [label,n,rate,amount]=line
+  ok(line.length===4&&typeof label==='string'&&label.length>0&&label.length<=40&&(!labels||labels[j]===label))
+  ok(j===28?rate==='分級計價':j===17?rate<0:rate>0)
+  return [labels?labels[j]:label,n,rate,amount]
+ })
+ const qty=(i,j)=>lines.slice(i,j).reduce((s,l)=>s+l[1],0)
+ ok(qty(2,10)+a.assists===a.first&&qty(10,17)===a.later&&lines[2][1]===a.internal)
+ ok(lines[17][1]<=a.both&&count(a.uncapped)&&a.uncapped>=lines[18][1])
+ const [,cases,,total]=lines[28],tiers=[]
+ if(cases){
+  ok(Array.isArray(a.tiers)&&a.tiers.length===3)
+  for(const [j,t] of a.tiers.entries()){
+   ok(Array.isArray(t)&&t.length===2)
+   const [n,share]=t,price=[1200,1800,2000][j]
+   ok(count(n)&&Number.isFinite(share)&&share>=0&&share<=100&&cents(share)/100===share)
+   if(n){
+    ok(share>0)
+    tiers.push([n,price,share,cents(n*price*share/100)/100])
+   }
+  }
+  ok(tiers.reduce((s,t)=>s+t[0],0)===cases&&tiers.reduce((s,t)=>s+cents(t[3]),0)===cents(total))
+ }else ok(!a.tiers&&total===0)
+ return {lines,uncapped:a.uncapped,tiers}
+}
+// Admin-only view. Drop per-visit data, original orders and profile settings.
+function commissionAdminRow_(a,labels){
+ const {id,name,gross,parking,payable,insurance,labor,afterPremium,sessions,real,assists,both}=a
+ return {id,name,gross,parking,payable,sessions,real,assists,both,commission:commissionDetail_(a,labels),
+   ...(Number.isFinite(afterPremium)?{insurance,labor,afterPremium}:{})}
+}
+
 // Monthly reports remain independent of salary records. Only this admin view
 // reads history, through the same role-checked session used by the upload page.
 const livePayroll=(()=>{
@@ -458,23 +497,7 @@ const livePayroll=(()=>{
   const actual=list.length?fold('查看薪資紀錄　'+list.length+' 位醫師',records):''
   return trial+tasks+actual+actions
  }
- function show(v){
-  const count=n=>n.toLocaleString('zh-TW'),t=v.total
-  const tag='<span class="trial-type">'+esc(v.status)+'</span>'
-  const day=Number(v.through.slice(5,7))+' 月 '+Number(v.through.slice(-2))+' 日'
-  const metrics=[['醫師',v.rows.length],['開診',t.sessions],['實看',t.real],['協助開單',t.assists]]
-  const hero=sec('<div class="live-stamp">'+tag+'<span>截至 '+day+'　·　第 '+v.rev+' 版</span></div>'+
-   trialAmount(t,'本月試算合計')+
-   '<div class="live-counts">'+metrics.map(([k,n])=>'<span>'+k+'<b>'+count(n)+'</b></span>').join('')+'</div>','green live-total')
-  const warning=v.status==='待核對'?note('這批資料仍有待核對項目，請至行政月結查看。'):''
-  const list=v.rows.map(a=>'<details class="live-doctor"><summary><span>'+esc(a.name)+'</span><b>'+dollar(a.payable??a.gross)+'</b>'+icon('right')+'</summary>'+
-   '<div class="live-split"><p>'+a.sessions+' 診　實看 '+count(a.real)+' 人次　開單 '+count(a.assists)+' 人次</p>'+(a.sessions?row('每診平均',averageLabel(a.real,a.sessions)):'')+
-   row('開診費',dollar(a.sessionPay))+row('協助開單',dollar(a.assistPay))+row('基本看診抽成',dollar(a.basic))+row('醫令加成',dollar(a.gain))+row('倒扣',dollar(a.loss))+
-   (a.parking?row('每月停車補助',dollar(a.parking)):'')+
-   (Number.isFinite(a.afterPremium)?row('個人健保','− '+dollar(a.insurance))+row('個人勞保','− '+dollar(a.labor))+row('扣保費後試算',dollar(a.afterPremium)):'')+
-   adminNetRow(a.id,v.rev)+'</div></details>').join('')
-  return hero+warning+sec('<div class="list-title">'+h('各醫師試算')+'<small>點姓名看明細</small></div>'+list,'people live-list')
- }
+ function show(v){return adminCommissionPanel(v)}
  function denied(e){
   if(e.loginEnded){logout();notify('登入已失效，請重新登入。');return true}
   return false
@@ -500,10 +523,10 @@ const livePayroll=(()=>{
    }
    if(!stillHere())return
    // Retain only the fields displayed by this view, never the full report.
-   const rows=r.rows.map(({id,name,gross,parking,payable,insurance,labor,afterPremium,sessions,real,assists,sessionPay,assistPay,basic,gain,loss})=>
-    ({id,name,gross,parking,payable,insurance,labor,afterPremium,sessions,real,assists,sessionPay,assistPay,basic,gain,loss}))
-   saved={key,rows,total:r.total,through:r.through,rev:m.rev,status:r.warnings.length?'待核對':f.status}
+   const rows=r.rows.map(a=>commissionAdminRow_(a))
+   saved={key,ym:f.ym,rows,total:r.total,through:r.through,rev:m.rev,status:r.warnings.length?'待核對':f.status}
    el('live-summary').innerHTML=show(saved)
+   bindAdminCommission(el('live-summary'),saved)
   }catch(e){
    if(job!==pending||owner!==state||denied(e))return
    if(stillHere())el('live-summary').innerHTML=sec(note('這個月的試算尚未讀取成功，請重新整理。')+btn('重新讀取試算','call()','btn white'))
@@ -550,7 +573,10 @@ const livePayroll=(()=>{
   }
   if(!active())return
   const f=state.monthly[ym]
-  if(f&&el('live-summary'))load(f)
+  if(f&&el('live-summary')){
+   if(saved?.key===stamp(f))bindAdminCommission(el('live-summary'),saved)
+   else load(f)
+  }
   if(dirty||Date.now()-checkedAt>55000)sync()
  }
  function focus(){if(active()&&!document.hidden&&(dirty||Date.now()-checkedAt>5000))sync()}
@@ -579,10 +605,10 @@ const glyphs={
 function icon(key){
  return '<svg class="symbol" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+glyphs[key]+'</svg>'
 }
-function payTotal(title,amount,art=7){
+function payTotal(title,amount,art=7,showArt=false){
  const long=!hide&&dollar(amount).length>10
  const toggle='<button type="button" class="mask-pay" aria-label="'+(hide?'顯示':'隱藏')+'本頁金額" data-click="toggleMask()">'+icon(hide?'hidden':'eye')+'</button>'
- return '<div class="pay-label">'+title+toggle+'</div>'+(long?'':pic(art))+
+ return '<div class="pay-label">'+title+toggle+'</div>'+(long&&!showArt?'':pic(art))+
    '<div class="num'+(long?' long':'')+'">'+dollar(amount)+'</div>'
 }
 function toggleMask(){
@@ -740,9 +766,10 @@ function signedPart(v,sign){
 }
 function personalAmounts(t,ready){
  const p=personalValues(t)
- const rows=row('門診與醫令',dollar(t.gross))+netFields.map(([k,title,sign])=>row(title,signedPart(p[k],sign))).join('')
+ const rows=row('門診與醫令小計',dollar(t.gross))+netFields.filter(([k])=>!ready||!['bonus','deduction'].includes(k)||p[k]!==0).map(([k,title,sign])=>row(title,signedPart(p[k],sign))).join('')
+ const net=ready?'<div class="commission-total"><span>本月預估實領</span><b>'+dollar(t.estimate.net)+'</b></div>':''
  const pending=!ready&&!hide?'<p class="net-note">待補項目尚未列入。你可以先試填，金額只在這個畫面顯示。</p>'+btn('自行試算實領','openNet()','btn white'):''
- return sec('<div class="net-title">'+h('本月加扣明細')+'<small>單位：元</small></div>'+rows+pending,'net-detail')
+ return sec('<div class="net-title">'+h('本月加扣明細')+'<small>單位：元</small></div>'+rows+net+pending,'net-detail')
 }
 function netShortcut(){
  if(!state.admin||hide||!state.netMonth)return ''
@@ -881,6 +908,188 @@ function openNet(){
  render()
  box.showModal()
 }
+// Show the saved calculation, never the current rate card. The trial tuples
+// are [label, quantity, rate, amount]. Book items put the amount before rate.
+function commissionMoney(n){
+ return !hide&&n<0?'−'+dollar(-n):dollar(n)
+}
+function commissionSum(lines){
+ return lines.reduce((s,l)=>s+Math.round(l.amount*100),0)/100
+}
+function trialCommission(t,expanded=false){
+ if(!t.commission)return ''
+ const {lines,uncapped,tiers}=t.commission
+ const count=n=>n.toLocaleString('zh-TW')
+ const items=lines.map(([label,n,price,amount],j)=>{
+  const unit=j===0?'節':j===19?'單位':j===24||j===26?'天':j===25?'隻':j>=20&&j<=23||j===27?'次':'人次'
+  const hint=j===2&&t.assists?'純藥 '+count(n+t.assists)+' 人次，扣除協助開單 '+count(t.assists)+' 人次':
+   j===18&&uncapped>n?'原有 '+count(uncapped)+' 人次，上限 '+count(n)+' 人次':
+   j===17?'內針 '+count(t.both)+' 人次，'+(n?'超過 '+count(t.both-n)+' 人次的部分倒扣':'本月未超額'):''
+  return {label:label.split('（')[0],n,price,amount,unit,hint,tiers:j===28?tiers:null,j,card:j>=2&&j<17?(j<10?'1':'2–6'):''}
+ })
+ const groups=[items.slice(0,2),items.slice(2,17),items.slice(18,24),items.slice(24),[items[17]]]
+ if(commissionSum(items)!==t.gross)return note('抽成細項待核對')
+ return commissionBook(groups,t.gross,expanded,false)
+}
+// Published records can predate the monthly uploader. Preserve the original
+// description and never infer a missing quantity or a historical unit price.
+function recordedCommission(record){
+ const groups=Array.from({length:6},()=>[])
+ for(const [j,[label,n,amount,price]] of record.items.entries()){
+  if(!Number.isFinite(amount)||typeof label!=='string')return ''
+  const title=label.normalize('NFKC').replace(/\s+/g,'')
+  if(parkingLabel_(label)||premiumLabel_(label)||/^其他(加減項|加給|扣款)$/.test(title))continue
+  const group=/^(開診|開單人次|協助開單)/.test(title)?0:
+    /倒扣|針加開藥超額/.test(title)||amount<0?4:
+    /^(傷科處理|整合醫療|[中高]度複雜)/.test(title)?2:
+    /^(自費|穴位埋線|減重|助孕)/.test(title)?3:
+    /^(純藥|傷藥|針藥|脫藥|針傷|純針|純傷|傷\(|門診)/.test(title)?1:5
+  const card=group!==1?'':/(\(2[-–~]6\)|卡序2[-–~]6)/.test(title)?'2–6':/(\(1\)|卡序1)|^純藥/.test(title)?'1':''
+  const unit=/^開診/.test(title)?'節':/^整合醫療/.test(title)?'單位':/^穴位埋線/.test(title)?'隻':
+   /^(自費中藥|減重處方)/.test(title)?'天':/^([中高]度複雜|自費針灸)/.test(title)?'次':group===5?'':'人次'
+  const name=card?label.replace(/（(?:1|2–6)）$/,''):label
+  groups[group].push({label:name,n,price,amount,unit,card,j})
+ }
+ const lines=groups.flat()
+ if(!lines.length||!groups.slice(0,5).some(g=>g.length))return ''
+ return commissionBook(groups,commissionSum(lines),false,true)
+}
+function commissionBook(groups,total,expanded,recorded){
+ const names=['開診與協助開單','門診抽成','醫令加成','自費抽成','超額倒扣','原單其他項目']
+ const money=commissionMoney,count=n=>n.toLocaleString('zh-TW',{maximumFractionDigits:3})
+ const all=groups.flat()
+ const title='<div class="book-title">'+h('抽成細項')+'<span class="item-count">'+(recorded?'原單明細':all.length+' 項')+'</span></div>'
+ if(hide)return sec(title+'<p class="masked-lines">已隱藏單價及金額，請點選眼睛圖示查看細項。</p>','commission-book masked')
+ const isZero=l=>l.n===0&&l.amount===0
+ const tools='<div class="c-tools"><label><input type="checkbox" class="show-zero">顯示零數量項目</label><button type="button" class="expand-all">'+(expanded?'全部收合':'全部展開')+'</button></div>'
+ function renderLine(l){
+  const {label,n,price,amount,unit,hint,tiers,j}=l
+  const qty=Number.isFinite(n)?count(n)+(unit?' '+unit:''):n==null||n===''?'原單未列數量':esc(n)
+  const detail=qty+(Number.isFinite(price)?' × '+money(price):price==='分級計價'?' · 分級計價':'')
+  const split=(tiers||[]).map(([q,p,share,fee])=>'<div class="tier"><span>'+count(q)+' 人次 × '+money(p)+' × '+count(share)+'%</span><b>'+money(fee)+'</b></div>').join('')
+  return '<div data-item="'+j+'" class="commission-line'+(isZero(l)?' empty-item':'')+'"><div class="c-line"><div><strong>'+esc(label)+'</strong><small>'+detail+'</small></div><b>'+money(amount)+'</b></div>'+
+   (hint?'<div class="c-hint">'+esc(hint)+'</div>':'')+split+'</div>'
+ }
+ function renderLines(list){
+  const zero=list.every(isZero)
+  const reason=list.length===1&&list[0].hint?list[0].hint:'本月沒有計薪數量'
+  return (zero?'<div class="no-items">'+esc(reason)+'</div>':'')+list.map(renderLine).join('')
+ }
+ function card(lines,seq){
+  const part=lines.filter(l=>l.card===seq)
+  if(!part.length)return ''
+  if(!seq)return renderLines(part)
+  const qty=part.every(l=>Number.isFinite(l.n))?count(part.reduce((s,l)=>s+l.n,0))+' 人次':''
+  return '<div class="card-title"><strong>卡序 '+seq+'</strong><span>'+qty+'</span><b>'+money(commissionSum(part))+'</b></div>'+renderLines(part)
+ }
+ function group(k){
+  const lines=groups[k]
+  if(!lines?.length)return ''
+  const detail=k===1?['1','2–6',''].map(s=>card(lines,s)).join(''):renderLines(lines)
+  return '<details class="g g'+k+'"'+(expanded?' open':'')+'><summary><i aria-hidden="true">0'+(k+1)+'</i><strong>'+names[k]+'</strong><b>'+money(commissionSum(lines))+'</b>'+icon('right')+'</summary><div class="group-content">'+detail+'</div></details>'
+ }
+ const contents=[[0,1],[2,3,4,5]].map(keys=>'<div class="stack">'+keys.map(group).join('')+'</div>').join('')
+ const sum='<div class="commission-total"><span>'+(recorded?'原單項目小計':'門診與醫令小計')+'</span><b>'+money(total)+'</b></div>'
+ return sec(title+tools+'<div class="groups">'+contents+'</div>'+sum,'commission-book'+(recorded?' recorded':''))
+}
+function bindCommission(scope){
+ const book=scope.querySelector('.commission-book:not(.masked)')
+ if(!book||book.dataset.ready)return
+ book.dataset.ready='true'
+ const toggle=book.querySelector('.expand-all'),zero=book.querySelector('.show-zero')
+ const groups=[...book.querySelectorAll('details.g')],all=book.querySelectorAll('.commission-line').length
+ const update=()=>{
+  const open=groups.every(g=>g.open)
+  toggle.textContent=open?'全部收合':'全部展開'
+  toggle.setAttribute('aria-expanded',String(open))
+ }
+ function filter(){
+  book.classList.toggle('include-zero',zero.checked)
+  const visible=zero.checked?all:all-book.querySelectorAll('.empty-item').length
+  book.querySelector('.item-count').textContent=visible+' / '+all+' 項'
+ }
+ for(const g of groups)g.addEventListener('toggle',update)
+ toggle.addEventListener('click',()=>{
+  const next=!groups.every(g=>g.open)
+  for(const g of groups)g.open=next
+  update()
+ })
+ zero.addEventListener('change',filter)
+ filter();update()
+}
+function verifiedAdminParts(v,a){
+ const m=state?.netMonth,entry=m?.byId?.[a.id]
+ if(!state?.admin||m?.ym!==v.ym||m.rev!==v.rev||m.through!==v.through||entry?.gross!==a.gross||
+    entry.invalid||entry.closed||!netPartsValid_(entry.parts)||entry.net!==netPreview_(a.gross,entry.parts))return null
+ return entry
+}
+function adminCommissionPanel(v){
+ if(!state?.admin||v.ym!==ym||!v.rows?.length||v.rows.some(r=>state.names[r.id]!==r.name))return ''
+ const t=v.total,count=n=>n.toLocaleString('zh-TW'),parts=v.rows.map(a=>verifiedAdminParts(v,a))
+ const ready=parts.every(x=>Number.isFinite(x?.net))
+ const total=ready?parts.reduce((s,p)=>s+Math.round(p.net*100),0)/100:null
+ const tag='<span class="trial-type">'+esc(v.status)+'</span>'
+ const day=Number(v.through.slice(5,7))+' 月 '+Number(v.through.slice(-2))+' 日'
+ const metrics=[['醫師',v.rows.length],['開診',t.sessions],['實看',t.real],['協助開單',t.assists]]
+ const amount=ready?payTotal('全體預估實領',total):trialAmount(t,'本月試算合計')
+ const hero=sec('<div class="live-stamp">'+tag+'<span>截至 '+day+'　·　第 '+v.rev+' 版</span></div>'+amount+
+  '<div class="live-counts">'+metrics.map(([k,n])=>'<span>'+k+'<b>'+count(n)+'</b></span>').join('')+'</div>','green live-total')
+ const warning=v.status==='待核對'?note('這批資料仍有待核對項目，請至行政月結查看。'):''
+ const selected=v.rows.find(r=>r.id===v.selected)||v.rows[0]
+ const people=v.rows.map((a,i)=>'<button type="button" class="live-doctor" data-doctor="'+esc(a.id)+'" aria-pressed="'+(a.id===selected.id)+'">'+
+   '<span>'+esc(a.name)+'<small>'+a.sessions+' 診 · 實看 '+count(a.real)+' 人次</small></span><b>'+dollar(ready?parts[i].net:a.payable??a.gross)+'</b>'+icon('right')+'</button>').join('')
+ const roster=sec('<div class="book-title">'+h('各醫師試算')+'<small>'+(ready?'預估實領':'試算應發')+'</small></div>'+people,'live-list')
+ const recap=ready?'<details class="live-fold clinic-sum"><summary>全體加扣明細</summary>'+row('門診與醫令小計',dollar(t.gross))+
+   netFields.map(([key,title,sign])=>row(title,signedPart(parts.reduce((s,r)=>s+Math.round(r.parts[key]*100),0)/100,sign))).join('')+
+   row('全體預估實領',dollar(total))+'</details>':''
+ return '<div class="commission-layout live-layout"><div class="pay-overview">'+hero+warning+roster+'</div>'+
+  '<div class="live-detail">'+adminCommissionSheet(selected)+'</div><div class="pay-other"><div class="active-adjust">'+adminCommissionAdjust(v,selected)+'</div>'+recap+'</div></div>'
+}
+function adminCommissionSheet(a){
+ return '<div class="detail-header" tabindex="-1"><strong>'+esc(a.name)+'</strong><span>開診 '+a.sessions+' 診</span><span>實看 '+a.real.toLocaleString('zh-TW')+' 人次</span><span>協助開單 '+a.assists.toLocaleString('zh-TW')+' 人次</span>'+
+  '<button type="button" class="back-roster">返回名單</button></div>'+trialCommission(a,true)
+}
+function adminCommissionAdjust(v,a){
+ const entry=verifiedAdminParts(v,a),p=entry?.parts,ready=Number.isFinite(entry?.net)
+ const start='<div class="net-title">'+h(esc(a.name)+' · 本月加扣明細')+'</div>'+row('門診與醫令小計',dollar(a.gross))
+ const avg=a.sessions?row('每診平均',averageLabel(a.real,a.sessions)):''
+ const confirmed=ready?netFields.filter(([k])=>!['bonus','deduction'].includes(k)||p[k]!==0)
+  .map(([k,title,sign])=>row(title,signedPart(p[k],sign))).join('')+
+  '<div class="commission-total"><span>本月預估實領</span><b>'+dollar(entry.net)+'</b></div>':''
+ const pending=ready?'':(a.parking?row('停車補助',dollar(a.parking)):'')+row('試算應發',dollar(a.payable??a.gross))+
+  (Number.isFinite(a.afterPremium)?row('個人健保','− '+dollar(a.insurance))+row('個人勞保','− '+dollar(a.labor))+row('扣保費後試算',dollar(a.afterPremium)):'')+adminNetRow(a.id,v.rev)
+ return sec(start+confirmed+pending+avg,'net-detail')
+}
+function bindAdminCommission(scope,v){
+ const target=scope.querySelector('.live-layout')
+ if(!target||target.dataset.ready||!state?.admin||!v||v.ym!==ym)return
+ target.dataset.ready='true'
+ bindCommission(target)
+ const pane=target.querySelector('.live-detail'),buttons=[...target.querySelectorAll('.live-doctor')]
+ target.addEventListener('click',e=>{
+  if(!state?.admin||page!==10||v.ym!==ym||!root.contains(target)||busy)return
+  if(e.target.closest('.back-roster')){
+   target.querySelector('.live-doctor[aria-pressed="true"]')?.focus({preventScroll:true})
+   target.querySelector('.live-list').scrollIntoView({block:'start'})
+   return
+  }
+  const button=e.target.closest('.live-doctor')
+  if(!button)return
+  const a=v.rows.find(r=>r.id===button.dataset.doctor)
+  if(!a||state.names[a.id]!==a.name)return
+  if(button.getAttribute('aria-pressed')!=='true'){
+   v.selected=a.id
+   for(const b of buttons)b.setAttribute('aria-pressed',String(button===b))
+   pane.innerHTML=adminCommissionSheet(a)
+   target.querySelector('.active-adjust').innerHTML=adminCommissionAdjust(v,a)
+   bindCommission(pane)
+  }
+  if(window.matchMedia('(max-width:939px)').matches){
+   pane.querySelector('.detail-header').focus({preventScroll:true})
+   pane.scrollIntoView({block:'start'})
+  }
+ })
+}
 function trialPage(t,n){
  const cutoff=Number(t.through.slice(5,7))+' 月 '+Number(t.through.slice(-2))+' 日'
  const tag='<div class="live-stamp"><span class="trial-type">'+esc(t.status)+'</span><span>截至 '+cutoff+'</span></div>'
@@ -888,16 +1097,19 @@ function trialPage(t,n){
  const counts='<div class="live-counts">'+metrics.map(([k,v,u])=>'<span>'+k+'<b>'+v.toLocaleString('zh-TW')+' <small>'+u+'</small></b></span>').join('')+'</div>'
  const ready=Number.isFinite(t.estimate?.net)
  const money=n!==2?'':!t.estimate?trialAmount(t,'本月薪資試算'):
-   payTotal(ready?'本月預估實領':'本月薪資試算',ready?t.estimate.net:knownAmount(t))+
-   '<p>'+(ready?'已計入本月補助、保費與個人加扣款':t.estimate.insurance!==null&&t.estimate.labor!==null?'已扣健保、勞保 · 預估實領待補':'已知項目小計 · 預估實領待補')+'</p>'
+   payTotal(ready?'本月預估實領':'本月薪資試算',ready?t.estimate.net:knownAmount(t),7,ready&&dollar(t.estimate.net).length<=11)+
+   (ready?'':'<p>'+(t.estimate.insurance!==null&&t.estimate.labor!==null?'已扣健保、勞保 · 預估實領待補':'已知項目小計 · 預估實領待補')+'</p>')
  const hero=sec(tag+money+counts,'green live-total my-trial')
  const avg=t.sessions?row('每診平均',averageLabel(t.real,t.sessions)):''
  if(n===4)return picker()+hero+distribution(t,t.real,avg)+jump('查看本月試算',2)
  const split=[['開診費',t.sessionPay],['協助開單',t.assistPay],['基本看診抽成',t.basic],['醫令加成',t.gain],['倒扣',t.loss]]
  if(!t.estimate&&t.parking)split.push(['每月停車補助',t.parking])
  const breakdown='<details class="live-fold trial-breakdown"><summary>試算明細</summary>'+
-  split.map(([label,amount])=>row(label,dollar(amount))).join('')+avg+'</details>'
- return picker()+hero+(t.estimate?personalAmounts(t,ready):'')+breakdown+'<p class="trial-guide">依截止日累計，整月加扣款只計一次。診所更新後會自動重算，實領以正式薪資單為準。</p>'
+  split.map(([label,amount])=>row(label,commissionMoney(amount))).join('')+avg+'</details>'
+ const info='<p class="trial-guide">依截止日累計，整月加扣款只計一次。診所更新後會自動重算，實領以正式薪資單為準。</p>'
+ const extra=(t.estimate?personalAmounts(t,ready):'')+breakdown+info
+ if(!t.commission)return picker()+hero+extra
+ return '<div class="commission-layout"><div class="pay-overview">'+picker()+hero+'</div>'+trialCommission(t,window.matchMedia('(min-width:940px)').matches)+'<div class="pay-other">'+extra+'</div></div>'
 }
 function welcomeDoctor(){
  return sec('<div class="welcome-art">'+pic(5,false)+'</div><div class="identity">'+icon('check')+'已驗證本人 Gmail</div>'+
@@ -964,7 +1176,7 @@ function personalTrial(data){
      !Number.isFinite(t.payable)||Math.round((t.gross+t.parking)*100)/100!==t.payable))return null
  return t
 }
-const lastMonth=data=>personalTrial(data)?.ym||(live?live.newestMonth(data):newest(data.records))
+const lastMonth=data=>personalTrial(data)?.ym||(live?live.newestMonth(data):data.admin&&data.currentTrial?.ym||newest(data.records))
 function doctorMonth(previous,next,month){
  if(!month||month===lastMonth(previous))return lastMonth(next)
  return next.records.some(r=>r.ym===month)||personalTrial(next)?.ym===month?month:lastMonth(next)
@@ -1173,6 +1385,8 @@ function go(n,back,pending=false){
   currentView.edited=restore.edited
   edits.set(currentView,edits.get(restore))
  }
+ bindCommission(root)
+ if(!live&&a&&n===10&&state.currentTrial)bindAdminCommission(root,state.currentTrial)
  if(!repeat)root.querySelector('header h2[tabindex]')?.focus({preventScroll:true})
  window.scrollTo(0,restore?.y||0)
  live?.screen()
@@ -1203,7 +1417,7 @@ function choose(d,m,n){id=d;ym=m;editorMonth=m;go(n)}
 function picker(){
  const all=state.admin&&[10,14,15].includes(page)
  const t=personalTrial(state)
- const extra=t&&[2,4].includes(page)?[t.ym]:all&&live?live.months(state):[]
+ const extra=t&&[2,4].includes(page)?[t.ym]:all&&live?live.months(state):all&&state.currentTrial?[state.currentTrial.ym]:[]
  const ms=[...new Set([...state.records.filter(r=>all||r.id===id).map(r=>r.ym),...extra])].sort()
  return monthControl(ms,ym)
 }
@@ -1224,6 +1438,7 @@ function stats(r){
  return sec(cells.map(([title,value])=>'<div><span>'+title+'</span><b>'+esc(value)+'</b></div>').join(''),'compact-stats')
 }
 function details(r,print=false){
+ if(hide&&r.items.length)return note('已隱藏薪資項目中的單價與金額。')
  if(!r.items.length)return note('原表僅有月薪總額，尚無逐項明細。')
  return r.items.filter(x=>!print||!r.parking||x[0]!=='停車補助').map(([t,q,v,p])=>{
   const detail=(q==null||q===''?'未列數量':'數量 '+esc(q))+(p!=null?' × '+dollar(p):'')
@@ -1272,7 +1487,10 @@ function body(n){
   const action=a?btn('建立修訂草稿',"editorMonth=ym;go(12)"):btn('核對本月薪資','go(8)')
   const status=a?review(r):r.confirmed?note('已確認 '+esc(r.confirmed)):open.some(q=>q.id===id&&q.ym===ym)?jump('查看提問進度',16):''
   const waiting=!a&&state.trialPending&&ym===newest(mine)?note('本月試算核對中。下方是已發布的薪資。'):''
-  return waiting+picker()+pay+status+(a?links+action:action+links)+stats(r)
+  const extras=status+(a?links+action:action+links)+stats(r)
+  const book=recordedCommission(r)
+  if(!book)return waiting+picker()+pay+extras
+  return waiting+'<div class="commission-layout"><div class="pay-overview">'+picker()+pay+'</div>'+book+'<div class="pay-other">'+extras+'</div></div>'
  }
  if(n===3)return miniPay(r,name)+sec(h('薪資項目')+details(r),'item-summary')+calendar+(a?review(r):'')+btn('預覽薪資單','go(7)')
  if(n===4)return picker()+stats(r)+calendar+distribution(r,r.total,row('每診平均實領',r.visits?dollar(r.net/r.visits):'—'))
@@ -1630,6 +1848,12 @@ function adminPage(n,list,open){
   const people=sec('<div class="list-title">'+h('各醫師實領')+'<small>含未發布</small></div>'+(list.map(jumpDoc).join('')||'<p class="hint">本月沒有薪資紀錄</p>'),'people')
   const f=state.monthly?.[ym]
   if(live&&f)return picker()+live.panel(f,list,pay,people,actions)
+  if(!live&&state.currentTrial?.ym===ym){
+   const trial=adminCommissionPanel(state.currentTrial)
+   const fold=(title,html)=>'<details class="live-fold"><summary>'+title+'</summary>'+html+'</details>'
+   if(list.length===state.currentTrial.rows.length&&list.every(r=>r.published))return picker()+pay+actions+people+fold('查看當月試算',trial)
+   return picker()+trial+actions+(list.length?fold('查看薪資紀錄　'+list.length+' 位醫師',pay+people):'')+intakeSummary()
+  }
   return picker()+pay+actions+people+intakeSummary()+(ym?btn('建立下月薪資',"editorMonth=new Date(Date.UTC(+ym.slice(0,4),+ym.slice(5),1)).toISOString().slice(0,7);go(12)"):btn('薪資輸入','go(12)'))
  }
  if(n===12||n===13){
