@@ -598,9 +598,28 @@ function viewDoctor(next){
  const rows=state.records.filter(r=>r.id===next)
  choose(next,rows.some(r=>r.ym===ym)?ym:newest(rows),page)
 }
+function distribution(r,total,extra=''){
+ return sec(h('門診人次分布')+['純內科','針傷科','內針科'].map((t,j)=>{
+  const v=[r.internal,r.injury,r.both][j],pct=total?Math.round(v*100/total):0
+  return row(t,v+' 人次　'+pct+'%')+'<div class="track"><div style="width:'+pct+'%"></div></div>'
+ }).join('')+extra)
+}
+function trialPage(t,n){
+ const cutoff=Number(t.through.slice(5,7))+' 月 '+Number(t.through.slice(-2))+' 日'
+ const tag='<div class="live-stamp"><span class="trial-type">'+esc(t.status)+'</span><span>截至 '+cutoff+'</span></div>'
+ const metrics=[['開診',t.sessions,'診'],['實看',t.real,'人次'],['協助開單',t.assists,'人次']]
+ const counts='<div class="live-counts">'+metrics.map(([k,v,u])=>'<span>'+k+'<b>'+v.toLocaleString('zh-TW')+' <small>'+u+'</small></b></span>').join('')+'</div>'
+ const money=n===2?payTotal('本月薪資試算',t.gross)+'<p>未扣健保及其他個人款項</p>':''
+ const hero=sec(tag+money+counts,'green live-total my-trial')
+ if(n===4)return picker()+hero+distribution(t,t.real)+jump('查看本月試算',2)
+ const split=[['開診費',t.sessionPay],['協助開單',t.assistPay],['基本看診抽成',t.basic],['醫令加成',t.gain],['倒扣',t.loss]]
+ const breakdown='<details class="live-fold trial-breakdown"><summary>試算明細</summary>'+
+  split.map(([label,amount])=>row(label,dollar(amount))).join('')+'</details>'
+ return picker()+hero+breakdown+'<p class="trial-guide">診所更新報表後，試算會自動更新。實領金額以正式薪資單為準。</p>'
+}
 function welcomeDoctor(){
  return sec('<div class="welcome-art">'+pic(5,false)+'</div><div class="identity">'+icon('check')+'已驗證本人 Gmail</div>'+
-   '<h3>尚無已發布薪資</h3><p>診所發布後，您可以在這裡查看薪資明細與門診紀錄。</p>'+
+   '<h3>尚無已發布薪資</h3><p>診所上傳並核對當月報表後，這裡會顯示您的薪資試算。</p>'+
    jump('查看登入帳號',6),'empty-pay')
 }
 function doctorRow(r){
@@ -649,7 +668,18 @@ const chip=r=>'<span class="chip '+(r.issues.length?'orange':r.published?'':'gol
 const tally=(rs,k)=>rs.reduce((s,x)=>s+x[k],0)
 const newest=rs=>rs.map(r=>r.ym).sort().pop()||''
 const live=typeof livePayroll==='undefined'?null:livePayroll
-const lastMonth=data=>live?live.newestMonth(data):newest(data.records)
+function personalTrial(data){
+ const t=data?.trial
+ if(!t||data.admin!==false||!Object.hasOwn(data.names,t.id)||Object.keys(data.names).length!==1||
+    !/^20\d\d-(0[1-9]|1[0-2])$/.test(t.ym)||typeof t.through!=='string'||!t.through.startsWith(t.ym+'-')||
+    data.records.some(r=>r.ym===t.ym&&r.published))return null
+ return t
+}
+const lastMonth=data=>personalTrial(data)?.ym||(live?live.newestMonth(data):newest(data.records))
+function doctorMonth(previous,next,month){
+ if(!month||month===lastMonth(previous))return lastMonth(next)
+ return next.records.some(r=>r.ym===month)||personalTrial(next)?.ym===month?month:lastMonth(next)
+}
 const rulesFor=(d,m)=>state.rules.filter(r=>r.id===d&&r.ym<=m).sort((a,b)=>b.ym.localeCompare(a.ym)||b.rev-a.rev)
 function notify(msg){
  const banner=el('notice')
@@ -666,11 +696,12 @@ async function call(cmd=null,target=page,role){
   const data=await transport(cmd,role)
   if(ticket!==epoch)return
   if(!state){id=Object.keys(data.names)[0];ym=lastMonth(data);target=data.admin?10:2;hide=false;try{hide=localStorage.getItem('mask:'+data.user)==='1'}catch{}}
+  else if(!cmd&&!data.admin&&[2,4].includes(target))ym=doctorMonth(state,data,ym)
   else if(!cmd&&target===10&&data.admin&&ym===lastMonth(state)){
    if(editorMonth===ym)editorMonth=lastMonth(data)
    ym=lastMonth(data)
   }
-  if(!demo&&state&&(state.user!==data.user||state.admin!==data.admin)){
+  if(!demo&&state&&(state.user!==data.user||state.admin!==data.admin||(!data.admin&&!Object.hasOwn(data.names,id)))){
    logout();notify('帳號或權限已變更，請重新登入。');return
   }
   if(demo&&state?.admin!==data.admin){trail.length=0;currentView=null;pendingOnly=false}
@@ -680,6 +711,7 @@ async function call(cmd=null,target=page,role){
   if(!state.names[id])id=Object.keys(state.names)[0]
   if(!ym)ym=lastMonth(data)
   live?.clear()
+  doctorUpdates.clear()
   go(target)
   if(cmd)notify((data.mailResult?((cmd.op==='publish'?'薪資已發布，':'')+data.mailResult):verbs[cmd.op]+'已完成'))
  }catch(e){
@@ -690,6 +722,56 @@ async function call(cmd=null,target=page,role){
  }
  finally{busy=false;document.body.classList.remove('busy')}
 }
+// Revalidate the signed-in physician on every read. Tab signals carry no data.
+// Never reload an open question, approval dialog or administrator form.
+const doctorUpdates=(()=>{
+ let timer,channel,pending,dirty=false,lastCheck=0
+ const active=()=>!demo&&state?.admin===false&&[2,4].includes(page)
+ function clear(){
+  clearInterval(timer);timer=null;pending=null;lastCheck=0;dirty=false
+  channel?.close();channel=null
+ }
+ async function sync(){
+  if(!active()||document.hidden||busy||pending||root.querySelector('dialog[open]'))return
+  const previous=state,ticket=epoch,job=pending={}
+  const valid=()=>job===pending&&previous===state&&ticket===epoch
+  lastCheck=Date.now();dirty=false
+  try{
+   const next=await transport(null)
+   if(!valid())return
+   if(next?.admin!==false||next.user!==previous.user||Object.keys(next.names).length!==1||next.names[id]!==previous.names[id]){
+    logout();notify('帳號或權限已變更，請重新登入。');return
+   }
+   if(!active()){dirty=true;return}
+   if(JSON.stringify(next)===JSON.stringify(previous))return
+   ym=doctorMonth(previous,next,ym)
+   state=next
+   go(page)
+  }catch(e){
+   if(!valid())return
+   if(e.loginEnded||!live){logout();notify('登入已失效，請重新登入。');return}
+   if(active())notify('暫時無法更新，請以畫面標示的截止日為準。')
+  }finally{
+   if(job===pending){pending=null;if(dirty)sync()}
+  }
+ }
+ function screen(){
+  if(demo||state?.admin!==false){clear();return}
+  if(!timer){
+   lastCheck=Date.now()
+   timer=setInterval(()=>{if(Date.now()-lastCheck>55000)sync()},60000)
+   try{
+    channel=new BroadcastChannel('physician-payroll-month-refresh')
+    channel.onmessage=e=>{if(e.data==='refresh'){dirty=true;sync()}}
+   }catch{}
+  }
+  if(dirty||Date.now()-lastCheck>55000)sync()
+ }
+ function focus(){if(active()&&!document.hidden&&(dirty||Date.now()-lastCheck>5000))sync()}
+ window.addEventListener('focus',focus)
+ document.addEventListener('visibilitychange',focus)
+ return {clear,screen}
+})()
 function send(op,extra={},target=page,d=id,m=ym){
  if(busy||!state||root.querySelector('dialog[open]'))return
  const command={op,id:d,ym:m,version:state.version,...extra}
@@ -722,7 +804,7 @@ function backPage(){
  const last=trail.pop()
  if(!last)return
  id=Object.hasOwn(state.names,last.id)?last.id:Object.keys(state.names)[0]
- ym=last.ym;editorMonth=last.editorMonth;mode=last.mode;pendingOnly=last.pendingOnly
+ ym=state.admin?last.ym:doctorMonth(state,state,last.ym);editorMonth=last.editorMonth;mode=last.mode;pendingOnly=last.pendingOnly
  listFilter=last.listFilter||'all'
  go(last.n,last)
 }
@@ -752,6 +834,7 @@ function go(n,back,pending=false){
  page=n;notify('')
  if(n===1){
   live?.clear()
+  doctorUpdates.clear()
   trail.length=0;currentView=null;pendingOnly=false;edits=new WeakMap();listFilter='all'
   root.innerHTML=loginPage();window.scrollTo(0,0)
   if(!demo)prepareGmail()
@@ -795,6 +878,7 @@ function go(n,back,pending=false){
  if(!repeat)root.querySelector('header h2[tabindex]')?.focus({preventScroll:true})
  window.scrollTo(0,restore?.y||0)
  live?.screen()
+ doctorUpdates.screen()
 }
 function subHeader(n,k){
  const review=n===14||n===15
@@ -820,7 +904,9 @@ function changePayMonth(input){
 function choose(d,m,n){id=d;ym=m;editorMonth=m;go(n)}
 function picker(){
  const all=state.admin&&[10,14,15].includes(page)
- const ms=[...new Set([...state.records.filter(r=>all||r.id===id).map(r=>r.ym),...(all&&live?live.months(state):[])])].sort()
+ const t=personalTrial(state)
+ const extra=t&&[2,4].includes(page)?[t.ym]:all&&live?live.months(state):[]
+ const ms=[...new Set([...state.records.filter(r=>all||r.id===id).map(r=>r.ym),...extra])].sort()
  return monthControl(ms,ym)
 }
 function totals(r){return row('應發薪資',dollar(r.gross))+row('個人健保','− '+dollar(r.insurance))+row('實領薪資',dollar(r.net))}
@@ -842,7 +928,8 @@ function miniPay(r,name,breakdown=true){
   (breakdown?'<div class="estimate-parts">應發 '+dollar(r.gross)+'　− 個人健保 '+dollar(r.insurance)+'</div>':''),'mini-pay')
 }
 function yearView(mine){
- const y=ym.slice(0,4),years=[...new Set(mine.map(x=>x.ym.slice(0,4)))]
+ const years=[...new Set(mine.map(x=>x.ym.slice(0,4)))]
+ const y=years.includes(ym.slice(0,4))?ym.slice(0,4):newest(mine).slice(0,4)
  const list=mine.filter(x=>x.ym.startsWith(y)).sort((x,z)=>z.ym.localeCompare(x.ym))
  if(!list.length)return note('尚無年度薪資')
  const sum=tally(list,'net'),max=Math.max(...list.map(x=>x.net),1)
@@ -862,6 +949,10 @@ function body(n){
  if(n===16)return questions()
  if(n===19)return picker()+(r?.duty?dutyCalendar(r.duty,r.published?'實際出診':'草稿出診'):note(r?'本月只有開診總數，沒有逐日出診紀錄。':'尚無可查閱的逐日出診紀錄。'))+jump('返回薪資',a?11:2)
  if(n>=10&&n!==11)return adminPage(n,all,open)
+ const trial=personalTrial(state)
+ if(!r&&trial?.ym===ym&&trial.id===id&&[2,4].includes(n))return trialPage(trial,n)
+ if(!a&&state.trialPending&&[2,4].includes(n)&&!r)return sec(h('本月試算核對中')+'<p>診所核對完成後，這裡會自動更新。</p>')
+ if(!a&&trial&&!mine.length&&n===5)return sec(h('尚無已發布薪資')+'<p>年度統計只計入已發布的實領薪資。</p>'+jump('查看本月試算',2))
  if(!a&&!mine.length)return welcomeDoctor()
  if(n===5)return yearView(mine)
  if(!r)return note('目前沒有可查閱的薪資。薪資發布後才會顯示。')+(a?jump('回到全體總覽',10):'')
@@ -871,10 +962,11 @@ function body(n){
   const links=sec('<div class="quick-links">'+jump('薪資計算明細',3)+jump('預覽薪資單',7)+calendar+(a?jump('門診分析',4)+jump('年度統計',5):'')+'</div>','link-panel')
   const action=a?btn('建立修訂草稿',"editorMonth=ym;go(12)"):btn('核對本月薪資','go(8)')
   const status=a?review(r):r.confirmed?note('已確認 '+esc(r.confirmed)):open.some(q=>q.id===id&&q.ym===ym)?jump('查看提問進度',16):''
-  return picker()+pay+status+(a?links+action:action+links)+stats(r)
+  const waiting=!a&&state.trialPending&&ym===newest(mine)?note('本月試算核對中。下方是已發布的薪資。'):''
+  return waiting+picker()+pay+status+(a?links+action:action+links)+stats(r)
  }
  if(n===3)return miniPay(r,name)+sec(h('薪資項目')+details(r),'item-summary')+calendar+(a?review(r):'')+btn('預覽薪資單','go(7)')
- if(n===4)return picker()+stats(r)+calendar+sec(h('門診人次分布')+['純內科','針傷科','內針科'].map((t,j)=>{let v=[r.internal,r.injury,r.both][j],pct=r.total?Math.round(v*100/r.total):0;return row(t,v+' 人次　'+pct+'%')+'<div class="track"><div style="width:'+pct+'%"></div></div>'}).join('')+row('每診平均實領',r.visits?dollar(r.net/r.visits):'—'))
+ if(n===4)return picker()+stats(r)+calendar+distribution(r,r.total,row('每診平均實領',r.visits?dollar(r.net/r.visits):'—'))
  if(n===7)return sec('<center>瑞恩中醫診所<h2>醫師薪資單</h2>'+date(ym)+'　'+name+'<br>'+chip(r)+'</center>'+details(r,true)+'<hr>'+totals(r),'paper')+btn('列印／另存 PDF','window.print()')+(trail[trail.length-1]?.n===3?'':jump('查看計算明細',3))
  if(n===8){
   const action=r.confirmed?note('已確認 '+esc(r.confirmed)):open.some(q=>q.id===id&&q.ym===ym)?note('提問尚待回覆'):btn('確認本月薪資',"send('confirm',{},8)")

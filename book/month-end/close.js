@@ -354,7 +354,7 @@
   }
   var accept = 'accept=".xls,.ods,.xlsx"';
   function updateHelp() {
-    return automatic ? "資料收齊並通過核對後，自動儲存試算。只有管理者看得到，不會發布或寄信。" : "只做預覽。核對完成後，請自行儲存試算。";
+    return automatic ? "報表收齊並通過核對後自動儲存。醫師可查看本人當月試算，不會發布正式薪資或寄信。" : "預覽僅供管理者查看。儲存並通過核對後，醫師可查看本人當月試算。";
   }
   function renderFiles() {
     stage = 0;
@@ -511,7 +511,7 @@
     const cols = (a) => [n(a.sessions), n(a.real), n(a.assists), dollars(a.sessionPay), dollars(a.assistPay), dollars(a.basic), dollars(a.gain), dollars(a.loss), "<b>" + dollars(a.gross) + "</b>"];
     const table = grid(["醫師", "節數", "實看", "開單", "開診費", "開單抽成", "基本抽成", "醫令加成", "倒扣", "試算合計"], r.rows.map((v, i) => ['<button class="name" data-person="' + i + '">' + esc(v.name) + "</button>", ...cols(v)]), "overview", ["全體合計", ...cols(t)]);
     const back = '<button data-act="back">' + (files.size ? "返回修改檔案" : "返回上傳報表") + "</button>";
-    const welcome = stage === 2 ? '<section class="saved"><div><b>' + done + (r.history ? "已儲存的試算" : r.same ? "這批資料已儲存，沿用原版" : updated ? "已更新管理者總覽" : "已儲存至「月結試算」") + "　／　第 " + n(last.rev) + " 版</b><p>" + esc(last.stamp) + "　未發布薪資或寄信。</p></div>" + (!r.history ? '<button data-act="history">查看已存試算</button>' : "") + (last.url && /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[\w-]+\/edit#gid=\d+&range=A\d+$/.test(last.url) ? '<a href="' + esc(last.url) + '" target="_blank" rel="noopener noreferrer">開啟試算表</a>' : "") + "</section>" : "";
+    const welcome = stage === 2 ? '<section class="saved"><div><b>' + done + (r.history ? "已儲存的試算" : r.same ? "這批資料已儲存，沿用原版" : updated ? "已更新管理者總覽" : "已儲存至「月結試算」") + "　／　第 " + n(last.rev) + " 版</b><p>" + esc(last.stamp) + "　未發布薪資或寄信。</p><p>" + (r.warnings.length ? "待核對的試算金額暫不開放查閱。" : "醫師可查看本人當月試算。正式發布後顯示薪資單。") + "</p></div>" + (!r.history ? '<button data-act="history">查看已存試算</button>' : "") + (last.url && /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[\w-]+\/edit#gid=\d+&range=A\d+$/.test(last.url) ? '<a href="' + esc(last.url) + '" target="_blank" rel="noopener noreferrer">開啟試算表</a>' : "") + "</section>" : "";
     const warnings = r.warnings.length ? '<section class="warning"><b>' + (stage === 1 && automatic ? "未自動更新總覽，請先核對" : "請先核對") + "</b><ul>" + r.warnings.map((t2) => "<li>" + esc(t2) + "</li>").join("") + "</ul>" + (stage === 1 ? "更正報表後再上傳，或手動儲存為待核對紀錄。" : "這批資料仍有待核對項目。") + "請勿作為正式薪資。</section>" : "";
     const metrics = [["開診節數", t.sessions, "節"], ["實際看診", t.real, "人次"], ["協助開單", t.assists, "人次"], ["醫令筆數", t.n, "筆"]];
     const status = '<section class="reportTop"><div><span class="chip">' + tag + "</span><small>" + r.ym + "-01 至 " + r.through + "</small><h2>" + dollars(t.gross) + ' <span>元</span></h2><small>未扣健保及其他個人款項</small></div><div class="metrics">' + metrics.map(([k, v, u]) => "<span>" + k + "<strong>" + n(v) + " <small>" + u + "</small></strong></span>").join("") + "</div></section>";
