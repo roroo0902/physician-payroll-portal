@@ -109,6 +109,9 @@ details{border-top:1px solid var(--line)}
 summary{padding:15px 0;font-weight:bold;color:var(--pine)}
 .tips summary{font-size:15px;padding-bottom:4px}
 .tips p,.note{font-size:14px;margin:8px 0 12px}
+.monthly-rates>div{display:flex;justify-content:space-between;gap:8px;padding:9px 0;border-top:1px solid #d8e5de;font-size:14px;line-height:1.6;font-variant-numeric:tabular-nums}
+.monthly-rates>div span{min-width:0;text-align:right}
+.monthly-rates>div b{flex-shrink:0}
 .tiers{border:1px solid #d4b474;border-radius:10px;background:#fffaed;margin:18px 0 0;padding:15px 20px}
 .tiers legend{font-weight:bold;color:var(--brick)}.tiers>div{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;align-items:end;margin-top:8px}
 .tiers input{width:100%;min-width:0;display:block}

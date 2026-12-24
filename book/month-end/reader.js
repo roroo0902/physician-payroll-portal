@@ -242,12 +242,15 @@
     const add2 = (name, rows, w) => {
       const sheet = X.utils.aoa_to_sheet(rows);
       sheet["!cols"] = w.map((wch) => ({ wch }));
+      if (name === "月結試算") {
+        for (let i = 4; i <= 4 + r.rows.length; i++) if (sheet["O" + i]?.t === "n") sheet["O" + i].z = "0.0";
+      }
       X.utils.book_append_sheet(b, sheet, name);
     };
-    const ttl = ["醫師", "開診節數", "開診費", "協助人次", "開單抽成", "實看人次", "基本抽成", "醫令加成", "倒扣", "試算合計", "原卡序 1", "卡序 2–6", "人次差額", "醫令筆數"];
-    const line = (a) => [a.name || "全體合計", a.sessions, a.sessionPay, a.assists, a.assistPay, a.real, a.basic, a.gain, a.loss, a.gross, a.first, a.later, a.first + a.later - a.assists - a.real, a.n];
+    const ttl = ["醫師", "開診節數", "開診費", "協助人次", "開單抽成", "實看人次", "基本抽成", "醫令加成", "倒扣", "試算合計", "原卡序 1", "卡序 2–6", "人次差額", "醫令筆數", "平均人次／診"];
+    const line = (a) => [a.name || "全體合計", a.sessions, a.sessionPay, a.assists, a.assistPay, a.real, a.basic, a.gain, a.loss, a.gross, a.first, a.later, a.first + a.later - a.assists - a.real, a.n, a.sessions ? Math.round(10 * a.real / a.sessions) / 10 : ""];
     const stage = r.warnings.length ? "待核對" : r.complete ? "全月試算" : "期中試算";
-    add2("月結試算", [[r.ym + "　" + stage, "截至 " + r.through, "含抽成與倒扣，未扣健保等款項"], [], ttl, ...r.rows.map(line), line(r.total), [], ...r.warnings.map((w) => [w])], [22, 22, 18, 14, 16, 14, 16, 16, 13, 19, 14, 14, 14, 13]);
+    add2("月結試算", [[r.ym + "　" + stage, "截至 " + r.through, "已含倒扣，未加停車、未扣健保和勞保"], [], ttl, ...r.rows.map(line), line(r.total), [], ...r.warnings.map((w) => [w])], [22, 22, 36, 14, 16, 14, 16, 16, 13, 19, 14, 14, 14, 13, 18]);
     add2("計薪項目", [["醫師", "項目", "計薪數量", "單位抽成", "金額", "說明"], ...r.rows.flatMap((a) => a.lines.map(([name, n, p, f], j) => [a.name, name, n, p, f, j === 18 ? "原數量四捨五入後 " + a.uncapped : j === 23 ? "含 E1MCSS" : j === 28 && a.tiers ? a.tiers.map(([q, p2], k) => [1200, 1800, 2e3][k] + " 元 × " + q + " × " + p2 + "%").join("、") : ""]))], [15, 28, 15, 17, 18, 58]);
     add2("班別核對", [["醫師", "班別", "開診節數", "卡序 1", "卡序 2–6", "原純藥", "協助開單", "實看人次", "欠單另列", "基本抽成"], ...r.rows.flatMap((a) => a.shifts.map((k) => [a.name, k.label, k.sessions, k.first, k.later, k.rawDrug, k.assists, k.real, k.unfilled, k.basic]))], [15, 12, 13, 13, 13, 13, 14, 14, 14, 16]);
     add2("逐診明細", [["醫師", "日期", "班別", "初診", "複診", "人次", "分類", "排班"], ...r.rows.flatMap((a) => a.detail.map(([d, k, f, v, t, c]) => [a.name, r.ym + "-" + String(d).padStart(2, "0"), "早午晚"[k] + "診", f, v, f + v, t, c]))], [15, 17, 10, 10, 10, 10, 16, 12]);
