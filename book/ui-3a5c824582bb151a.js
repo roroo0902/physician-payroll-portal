@@ -1,0 +1,1096 @@
+// Markup shared by the live portal and the local demonstration.
+const glyphs={
+  lock:'<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>',
+  mail:'<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/>',
+  user:'<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/>',
+  left:'<path d="m15 5-7 7 7 7"/>',
+  right:'<path d="m9 5 7 7-7 7"/>',
+  eye:'<path d="M2 12Q12-3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3.25"/>',
+  hidden:'<path d="m3 3 18 18M9 5q7-2 13 7l-3 4M5 8l-3 4q6 9 14 6M10 10a3 3 0 0 0 4 4"/>',
+  check:'<path d="M4 13l5 5L20 6"/>',
+  cover:'<path d="M12 4v16M4 12h16"/>',
+  away:'<path d="M3 12h17m-7-7 7 7-7 7"/>',
+  off:'<path d="m5 5 14 14M19 5 5 19"/>',
+  refresh:'<path d="M20 10a8 8 0 1 0-.4 5M20 4v6h-6"/>',
+  logout:'<path d="M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5"/>'
+}
+function icon(key){
+ return '<svg class="symbol" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+glyphs[key]+'</svg>'
+}
+function loginPage(){
+ const gateway=demo?
+   btn('醫師演練',"call(null,2,'doctor')")+btn('管理者演練',"call(null,10,'admin')",'btn white')+note('演練版使用虛構資料，重新載入即重設。'):
+   '<a class="btn" id="gmail" target="_top" rel="noreferrer">'+icon('user')+'<span>準備 Gmail 登入…</span></a>'+
+   btn(icon('lock')+'診所帳號登入','call()','btn white')+
+   '<details class="activation"><summary>'+icon('mail')+'申請啟動信</summary>'+
+   '<p>首次登入時，請同意 Google 確認您的電子郵件。若開啟了其他帳號，請改用只登入本人 Gmail 的視窗。</p>'+
+   '<form onsubmit="event.preventDefault();requestMail(this)"><label>本人已登記的 Gmail<input name="address" type="email" autocomplete="email" required maxlength="74" placeholder="name@gmail.com"></label>'+
+   '<p>每 10 分鐘可申請一次，每 24 小時最多 3 次。</p><button class="btn" type="submit">寄送啟動信</button><output aria-live="polite"></output></form></details>'
+ return '<article class="login"><main><div class="gate"><div>瑞恩中醫診所</div><h1>醫師薪資簿</h1></div>'+
+   sec('<div class="line">'+pic(3)+'<div><h2>歡迎回來</h2><small>'+(demo?'查閱個人薪資與門診紀錄':'醫師及管理者請用已登記的帳號')+'</small></div></div>'+gateway)+
+   '<div class="caption">'+icon('lock')+'薪資僅供本人及授權管理者查閱</div></main></article>'
+}
+function payTotal(title,amount,art=7){
+ const long=!hide&&dollar(amount).length>10
+ const toggle='<button type="button" class="mask-pay" aria-label="'+(hide?'顯示':'隱藏')+'本頁金額" onclick="toggleMask()">'+icon(hide?'hidden':'eye')+'</button>'
+ return '<div class="pay-label">'+title+toggle+'</div>'+(long?'':pic(art))+
+   '<div class="num'+(long?' long':'')+'">'+dollar(amount)+'</div>'
+}
+function toggleMask(){
+ hide=!hide
+ go(page)
+}
+// Only a single, validated snapshot is needed here. The doctor view never
+// receives the roster, a colleague's ID, or the reason for an exception.
+function dutyCalendar(person,label){
+ const {ym:month,fee,slots,planned,off,away,cover,count,amount}=person
+ const [year,mo]=month.split('-').map(Number)
+ const end=new Date(Date.UTC(year,mo,0)).getUTCDate()
+ const first=(new Date(Date.UTC(year,mo-1,1)).getUTCDay()+6)%7
+ const states={on:'上診',cover:'代診',away:'被代診',off:'休診'}
+ const shifts=['早','午','晚'],times=['08:30–12:00','14:30–18:30','18:30–21:30']
+ function badge(status,text,alt){
+   return '<span class="duty-chip '+status+'"'+(alt?' role="img" aria-label="'+esc(alt)+'" title="'+esc(alt)+'"':'')+'>'+icon(status==='on'?'check':status)+text+'</span>'
+ }
+ const legend='<div class="duty-key">'+Object.entries(states).map(([key,value])=>badge(key,value)).join('')+'</div>'
+ const days=Array.from({length:end+1},()=>[])
+ const changes=[]
+ for(const [day,shift,status] of slots){
+   const title=mo+' 月 '+day+' 日 '+shifts[shift]+'診 '+times[shift]+' '+states[status]
+   days[day].push(badge(status,shifts[shift],title))
+   if(status!=='on')changes.push(row(mo+'/'+day+'　'+shifts[shift]+'診',badge(status,states[status])))
+ }
+ const pad=n=>'<span class="duty-space" aria-hidden="true"></span>'.repeat(n)
+ let grid=[...'一二三四五六日'].map(v=>'<div class="duty-dow">'+v+'</div>').join('')+pad(first)
+ for(let i=1;i<=end;i++)grid+='<div class="duty-day'+(days[i].length?'':' empty')+'"><span>'+i+'</span>'+days[i].join('')+'</div>'
+ grid+=pad((7-(first+end)%7)%7)
+ const metrics=[['固定',planned],['休診','−'+off],['被代診','−'+away],['代診','+'+cover]].map(([k,n])=>'<div>'+k+'<b>'+n+'</b></div>').join('')
+ const detail='<details class="duty-detail"><summary>班別時間與異動明細（'+changes.length+'）</summary>'+
+    times.map((t,k)=>row(shifts[k]+'診',t)).join('')+(changes.length?changes.join(''):note('本月沒有代診或休診'))+'</details>'
+ return sec('<div class="duty-total"><div><span>'+esc(label)+'</span><strong>'+count+' 節</strong></div><div><span>開診費 · 每節 '+dollar(fee)+'</span><strong>'+dollar(amount)+'</strong></div></div>'+
+   '<div class="duty-metrics">'+metrics+'</div>'+legend+'<div class="duty-grid" role="group" aria-label="'+date(month)+'出診月曆">'+grid+'</div>'+
+   '<p class="duty-caption">上診、代診計費。被代診、休診不計費。</p>'+detail,'duty-wrap')
+}
+function openRoster(){
+ if(!state?.admin||!state.duty)return
+ editorMonth=state.duty.preview||ym
+ go(20)
+}
+function rosterLink(){
+ return state.admin&&state.duty?btn('班表與開診費','openRoster()','row'):''
+}
+function orderCard(review,compact=false){
+ if(!review)return ''
+ if(review.problem)return note(esc(review.problem)+'。請核對總表後重新整理。')
+ const {through,complete,count,rate,amount,split,shifts,basis}=review
+ const [,m,d]=through.split('-').map(Number)
+ const period=m+'/1–'+m+'/'+d
+ const dateLabel='<span class="order-date'+(complete?' complete':'')+'">'+period+' · '+(complete?'全月待核對':'期中試算')+'</span>'
+ const price='<div class="order-cost"><span>'+count+' 人次 × '+dollar(rate)+'</span><b>'+dollar(amount)+'</b></div>'
+ const detail=basis[2].map(([day,j,n])=>row(m+'/'+day+'　'+'早午晚'[j]+'診',n+' 人次')).join('')
+ const more=detail?'<details><summary>逐日明細（'+shifts+' 個時段）</summary>'+detail+'</details>':''
+ const link=basis[3]==='月結試算'?'<span>全月試算 第 '+basis[4]+' 版</span>':state.ordersUrl?'<a href="'+esc(state.ordersUrl)+'" target="_blank" rel="noopener">看診彙總 ↗</a>':''
+ const counts=split.map((n,j)=>'<div>'+'早午晚'[j]+'診 <b>'+n+'</b></div>').join('')
+ if(compact)return '<details class="inline-fold order-summary"><summary>協助開單 <span>'+count+' 人次 × '+dollar(rate)+' = '+dollar(amount)+'</span></summary>'+
+   dateLabel+'<div class="order-split">'+counts+'</div>'+link+more+'</details>'+
+   (complete?'':'<p class="calendar-changes">僅計至 '+m+'/'+d+'，補齊全月資料後才能發布。</p>')
+ return sec('<div class="order-head"><h3>協助開單</h3>'+dateLabel+'</div>'+price+'<div class="order-split">'+counts+'</div>'+
+  (complete?'':'<p>僅計至 '+m+'/'+d+'，補齊全月資料後才能發布。</p>')+link+more,'order-summary')
+}
+function rosterPreview(docs){
+ const s=state.duty
+ if(!s)return note('請確認醫師班表及代診休診分頁。')+jump('返回管理總覽',10)
+ const result=dutyMonth_(s,editorMonth),person=result.byId[id]
+ const ctrl=sec('<div class="editor-head"><label>排班醫師<select aria-label="排班醫師" onchange="switchDoctor(this.value)">'+options(docs,id)+'</select></label>'+
+   '<label>試算月份<input type="month" value="'+esc(editorMonth)+'" onchange="changePayMonth(this)"></label></div>','edit-panel')
+ const links=state.dutyUrl&&state.changesUrl?'<div class="duty-links"><a href="'+esc(state.dutyUrl)+'" target="_blank" rel="noopener">固定班與生效日 ↗</a><a href="'+esc(state.changesUrl)+'" target="_blank" rel="noopener">代診、休診登記 ↗</a></div>':''
+ const hints={error:result.errors.map(esc).join('<br>'),preview:'尚未填生效日。請在「醫師班表」E3 填入日期，這裡先顯示預估節數。',before:'該月早於生效日，保留既有薪資紀錄。',partial:'班表於 '+esc(s.start)+' 生效。僅列生效後班次，需另核對月初的出診，暫不結算全月。',active:'請核對代診與休診。修改班表後請重新整理。'}
+ return ctrl+links+orderCard(editorAssist())+(result.mode==='active'?'<p class="hint">'+hints.active+'</p>':note(hints[result.mode]))+(person?dutyTiming(editorMonth)+dutyCalendar(person,'試算出診'):'')+
+   (result.mode==='active'&&person?btn('核對並輸入薪資','go(12)'):'')+jump('返回管理總覽',10)
+}
+function dutyTiming(month){
+ return state.duty&&dutyPending_(month,state.duty.today)?note('整月試算含尚未到診的班次。可先存草稿，月底核對後才能發布。'):''
+}
+function confirmAction(op,name,m,extra,approved){
+ const title=verbs[op],person=esc(name)
+ const month=['account','invite'].includes(op)?'':date(m)
+ const contact=extra.to||extra.email
+ const confirmLabel=op==='publish'?'確認發布':extra.to?'確認寄送':op==='confirm'?'確認薪資':op==='ask'||op==='reply'?'確認送出':'確認儲存'
+ const release=op==='publish'&&extra.expected?JSON.parse(extra.expected):null
+ const calendar=release?.duty
+ const summary=release?'<div class="release-confirm">實領 <strong>'+dollar(release.net)+'</strong></div><p>'+(extra.to?'發布後寄送通知信':'只發布薪資，不寄通知信')+'</p>':''
+ const hint=op==='publish'?(calendar?'請確認本月實際出診共 '+calendar.count+' 節。發布後本人可查閱月曆與薪資。':'發布後，該醫師就能查閱這個月份的薪資。'):op==='invite'?'請核對姓名與 Gmail。醫師須使用本人帳號登入。':op==='confirm'?'送出後會記錄本次確認時間。':''
+ const box=document.createElement('dialog')
+ if(typeof box.showModal!=='function'){
+   if(confirm([title,name,month,release?'實領 '+dollar(release.net)+(extra.to?'，寄送通知信':'，不寄通知信'):'',contact].filter(Boolean).join('\n')+'？'))approved()
+   return
+ }
+ box.className='confirm-box'
+ box.setAttribute('aria-labelledby','action-title')
+ box.setAttribute('aria-describedby','action-summary')
+ box.innerHTML='<div class="action-heading">'+pic(extra.to?3:7)+'<h2 id="action-title">'+title+'</h2></div>'+
+   '<div id="action-summary"><div class="action-info"><b>'+person+'</b>'+(month?'　'+esc(month):'')+
+   (contact?'<div class="address">'+esc(contact)+'</div>':'')+'</div>'+
+   summary+(hint?'<p>'+hint+'</p>':'')+(extra.to?'<div class="identity">'+icon('mail')+'信件不含薪資金額</div>':'')+'</div>'+
+   '<div class="actions"><button type="button" class="btn white" autofocus>取消</button><button type="button" class="btn">'+confirmLabel+'</button></div>'
+ root.appendChild(box)
+ const dismiss=()=>{box.close();box.remove()}
+ box.oncancel=e=>{e.preventDefault();dismiss()}
+ box.querySelector('.white').onclick=dismiss
+ box.querySelector('.btn:not(.white)').onclick=()=>{
+   if(!box.open||busy||!box.isConnected)return
+   dismiss()
+   approved()
+ }
+ box.showModal()
+}
+function monthControl(ms,current){
+ const i=ms.indexOf(current)
+ function move(delta,label,key){
+   const next=ms[i+delta]
+   const action=next?' onclick="choose(selectedDoctor(),\''+next+'\',page)"':' disabled'
+   return '<button type="button" aria-label="'+label+'"'+action+'>'+icon(key)+'</button>'
+ }
+ return '<div class="month">'+move(-1,'上一個薪資月份','left')+
+   '<select aria-label="薪資月份" onchange="choose(selectedDoctor(),this.value,page)">'+options(ms.map(m=>[m,date(m)]),current)+'</select>'+
+   move(1,'下一個薪資月份','right')+'</div>'
+}
+function doctorSwitcher(){
+ const people=Object.entries(state.names)
+ return '<label class="switcher">'+icon('user')+'切換醫師<select aria-label="切換醫師" onchange="viewDoctor(this.value)">'+options(people,id)+'</select></label>'
+}
+function viewDoctor(next){
+ const rows=state.records.filter(r=>r.id===next)
+ choose(next,rows.some(r=>r.ym===ym)?ym:newest(rows),page)
+}
+function distribution(r,total,extra=''){
+ return sec(h('門診人次分布')+['純內科','針傷科','內針科'].map((t,j)=>{
+  const v=[r.internal,r.injury,r.both][j],pct=total?Math.round(v*100/total):0
+  return row(t,v+' 人次　'+pct+'%')+'<div class="track"><div style="width:'+pct+'%"></div></div>'
+ }).join('')+extra)
+}
+function trialAmount(t,label){
+ const parts=t.parking?'門診與醫令 '+dollar(t.gross)+' ＋ 停車補助 '+dollar(t.parking)+'<br>':''
+ return payTotal(label,t.payable??t.gross)+'<p>'+parts+'未扣健保、勞保及其他個人款項</p>'
+}
+// The calculator reuses the same cent arithmetic as the server. A doctor's
+// private inputs live only in this dialog, never in a request or storage.
+const netFields=[['parking','停車補助',1],['insurance','個人健保',-1],['labor','個人勞保',-1],['bonus','其他加給',1],['deduction','其他扣款',-1]]
+function personalValues(t){
+ const {insurance,labor,bonus,deduction}=t.estimate
+ return {parking:t.parking,insurance,labor,bonus,deduction}
+}
+function knownAmount(t){
+ const p=personalValues(t)
+ return netFields.reduce((sum,[k,,sign])=>partMoney_(p[k])?sum+sign*Math.round(p[k]*100):sum,Math.round(t.gross*100))/100
+}
+function signedPart(v,sign){
+ return v===null?'<span class="net-missing">待補</span>':(hide||v===0?'':sign>0?'＋ ':'− ')+dollar(v)
+}
+function personalAmounts(t,ready){
+ const p=personalValues(t)
+ const rows=row('門診與醫令',dollar(t.gross))+netFields.map(([k,title,sign])=>row(title,signedPart(p[k],sign))).join('')
+ const pending=!ready&&!hide?'<p class="net-note">待補項目尚未列入。你可以先試填，金額只在這個畫面顯示。</p>'+btn('自行試算實領','openNet()','btn white'):''
+ return sec('<div class="net-title">'+h('本月加扣明細')+'<small>單位：元</small></div>'+rows+pending,'net-detail')
+}
+function netShortcut(){
+ if(!state.admin||hide||!state.netMonth)return ''
+ const open=Object.values(state.netMonth.byId).filter(v=>!v.closed)
+ const missing=open.filter(v=>!v.parts||Object.values(v.parts).includes(null)).length
+ const label=!open.length?'已發布':missing?'待補 '+missing+' 位':'已填妥'
+ return btn('<span>'+icon('cover')+'本月加扣款</span><small aria-hidden="true">'+label+'</small>'+icon('right'),'openNet()','row net-launch')
+}
+function adminNetRow(d,rev){
+ const data=state?.netMonth,v=data?.byId?.[d]
+ if(!state?.admin||!v||ym!==data.ym||data.rev!==rev||v.closed)return ''
+ return row('預估實領',v.invalid?'待核對':v.net===null?'加扣款待補':dollar(v.net))
+}
+function openNet(){
+ const owner=state,manager=owner?.admin
+ if(!owner||busy||hide||root.querySelector('dialog[open]'))return
+ const month=manager?owner.netMonth:null,t=manager?null:personalTrial(owner)
+ if(manager?!month||![10,17].includes(page):page!==2||!t?.estimate||t.estimate.net!==null)return
+ const people=manager?Object.keys(month.byId).map(d=>{
+  const v=month.byId[d],status=v.closed?'已發布':!v.parts?'待核對':Object.values(v.parts).includes(null)?'待補':'已填妥'
+  return [d,owner.names[d]+' · '+status]
+ }):[[t.id,owner.names[t.id]]]
+ if(!people.length)return
+ let person=people.some(pair=>pair[0]===id)?id:people[0][0]
+ const label=date(manager?month.ym:t.ym)
+ const box=document.createElement('dialog')
+ box.className='net-box';box.setAttribute('aria-labelledby','net-title')
+ box.innerHTML='<div class="net-top"><div><small>'+label+'</small><h2 id="net-title">'+(manager?'本月加扣款':'自行試算實領')+'</h2></div>'+
+  '<button type="button" class="net-cross" aria-label="關閉視窗">×</button></div>'+
+  (manager?'<label class="net-switch">醫師<select id="net-doctor">'+options(people,person)+'</select></label>':'')+
+  '<div class="net-body"></div>'
+ root.appendChild(box)
+ const area=box.querySelector('.net-body'),picker=box.querySelector('select')
+ let changed=false
+ const current=()=>box.isConnected&&state===owner&&!busy&&!hide
+ const discard=()=>!changed||!manager||window.confirm('放棄還沒儲存的加扣款？')
+ const close=()=>{if(box.open)box.close();box.remove()}
+ const cancel=()=>{if(discard())close()}
+ box.oncancel=e=>{e.preventDefault();cancel()}
+ box.querySelector('.net-cross').onclick=cancel
+ if(picker)picker.onchange=()=>{
+  if(!current()||!discard()){picker.value=person;return}
+  if(!people.some(pair=>pair[0]===picker.value)){picker.value=person;return}
+  person=picker.value;changed=false;render()
+ }
+ function render(){
+  const d=person,s=manager?month.byId[d]:{parts:personalValues(t),gross:t.gross}
+  if(!s?.parts){area.innerHTML=note(s?.closed?'本月已發布，請查看正式薪資單。':'請先核對這位醫師的資料。');return}
+  const {parts,reference:ref,draft}=s
+  const locked=k=>manager?(k==='parking'&&s.lockedParking||k==='insurance'&&s.lockedHealth):parts[k]!==null
+  const hint=manager?'以正數填寫，沒有請填 0，未確認請留白。':'僅補入待確認的金額。沒有請填 0，關閉後會清除，不會傳送給診所。'
+  const fields=netFields.map(([k,title,sign])=>{
+   const fixed=locked(k)
+   return '<label><span><i class="'+(sign>0?'addition':'minus')+'">'+(sign>0?'＋':'−')+'</i>'+title+
+    (fixed?'<small>'+(manager?k==='parking'?'固定':'參數':'已登記')+'</small>':'')+'</span>'+
+    '<input id="net-'+k+'" aria-label="'+title+'" type="number" inputmode="decimal" step="0.01" min="0" max="100000000" autocomplete="off" placeholder="待補"'+
+    (fixed?' readonly aria-readonly="true"':'')+' value="'+esc(parts[k]??'')+'"></label>'
+  }).join('')
+  const reference=ref?'<div class="net-reference"><div><b>上月參考</b> · '+date(ref.ym)+'</div>'+
+   '<span>健保 '+(ref.insurance===null?'未填':dollar(ref.insurance))+'　勞保 '+(ref.labor===null?'未填':dollar(ref.labor))+'</span>'+
+   (ref.review?'<p>上月原表有註記，請先核對來源，再自行填入本月金額。</p>':
+    ['insurance','labor'].some(k=>!locked(k)&&ref[k]!==null)?'<button class="net-use" type="button">帶入未填保費</button>':'')+'</div>':''
+  const through=manager?month.through:t.through
+  area.innerHTML='<p class="net-note">'+hint+'</p><div class="net-fields">'+fields+'</div>'+
+    '<div class="net-tools"><button type="button" class="net-zeros">無其他加扣款</button>'+
+    (draft?'<button type="button" class="net-draft">參考草稿加扣款</button>':'')+'</div>'+reference+
+    (manager&&s.lockedHealth?'<p class="net-note">健保取自生效中的「醫師薪資參數」。如需變更，請至參數頁修改。</p>':'')+
+    '<div class="net-preview"><div><span>門診與醫令'+(through?' · '+Number(through.slice(5,7))+'/'+Number(through.slice(8)):'')+'</span><b>'+(s.gross===null?'待上傳':dollar(s.gross))+'</b></div>'+
+    '<div><span>'+(manager?'預估實領':'自行試算結果')+'</span><strong id="net-result" role="status"></strong></div></div>'+
+    '<p class="net-note" id="net-status" aria-live="polite"></p>'+
+    (manager?'<div class="net-actions"><button type="button" class="btn white net-back">取消</button><button type="button" class="btn net-save">儲存本月試算</button></div>':
+      '<button type="button" class="btn net-back">關閉試算</button>')
+  const field=k=>box.querySelector('#net-'+k)
+  const back=area.querySelector('.net-back'),save=area.querySelector('.net-save')
+  const result=area.querySelector('#net-result'),status=area.querySelector('#net-status')
+  const fieldsArea=area.querySelector('.net-fields')
+  const enabled=netFields.map(x=>x[0]).filter(k=>!locked(k))
+  const read=()=>Object.fromEntries(netFields.map(([k])=>{
+   const input=field(k)
+   return [k,locked(k)?parts[k]:!input.validity.valid?NaN:input.value===''?null:input.valueAsNumber]
+  }))
+  const recalc=()=>{
+    const p=read(),valid=netPartsValid_(p)
+    const total=valid?netPreview_(s.gross,p):null
+    result.textContent=total!==null?dollar(total):!valid?'請核對':s.gross===null?'待上傳':'待補'
+    status.textContent=!valid?'請輸入 0 至 1 億元的金額，最多兩位小數。':
+     manager?'儲存後只更新本人試算，不會發布或寄信。':total===null?'填完待補欄位就能看到結果。':'依本次填入的數值計算，實領以正式薪資單為準。'
+    changed=enabled.some(k=>parts[k]!==p[k])
+    if(save)save.disabled=!valid||!changed
+  }
+  const set=(k,v)=>{if(enabled.includes(k)&&v!==null)field(k).value=String(v)}
+  fieldsArea.oninput=recalc
+  const apply=area.querySelector('.net-use')
+  if(apply)apply.onclick=()=>{for(const k of ['insurance','labor'])if(!field(k).value)set(k,ref[k]);recalc()}
+  area.querySelector('.net-zeros').onclick=()=>{set('bonus',0);set('deduction',0);recalc()}
+  if(!enabled.some(k=>k==='bonus'||k==='deduction'))area.querySelector('.net-zeros').hidden=true
+  if(draft)area.querySelector('.net-draft').onclick=()=>{
+    if(!window.confirm('以本月草稿的保費、停車補助與「其他加減項」取代可編輯欄位？自訂明細和備註不會帶入。'))return
+    for(const k of ['insurance','labor','parking'])set(k,draft[k])
+    set('bonus',Math.max(0,draft.adjust));set('deduction',Math.max(0,-draft.adjust));recalc()
+  }
+  back.onclick=cancel
+  if(save){
+   let confirmed=null
+   function confirm(value){
+    confirmed=value
+    picker.disabled=!!value
+    for(const k of enabled)field(k).readOnly=!!value
+    for(const node of area.querySelectorAll('.net-tools,.net-use'))node.hidden=!!value
+    back.textContent=value?'返回修改':'取消'
+    save.textContent=value?'確認儲存':'儲存本月試算'
+    if(value)status.textContent=owner.names[d]+' · '+label+'。確認後本人可見已填金額，空白項目保留待補。'
+    else recalc()
+   }
+   back.onclick=()=>confirmed?confirm(null):cancel()
+   save.onclick=()=>{
+    if(!current()||!changed||picker.value!==d||owner.netMonth!==month)return
+    const p=read()
+    if(!netPartsValid_(p))return recalc()
+    if(!confirmed)return confirm(p)
+    if(JSON.stringify(confirmed)!==JSON.stringify(p))return confirm(null)
+    close()
+    call({op:'estimate',id:d,ym:month.ym,version:owner.version,parts:p},page)
+   }
+  }
+  recalc()
+ }
+ render()
+ box.showModal()
+}
+function trialPage(t,n){
+ const cutoff=Number(t.through.slice(5,7))+' 月 '+Number(t.through.slice(-2))+' 日'
+ const tag='<div class="live-stamp"><span class="trial-type">'+esc(t.status)+'</span><span>截至 '+cutoff+'</span></div>'
+ const metrics=[['開診',t.sessions,'診'],['實看',t.real,'人次'],['協助開單',t.assists,'人次']]
+ const counts='<div class="live-counts">'+metrics.map(([k,v,u])=>'<span>'+k+'<b>'+v.toLocaleString('zh-TW')+' <small>'+u+'</small></b></span>').join('')+'</div>'
+ const ready=Number.isFinite(t.estimate?.net)
+ const money=n!==2?'':!t.estimate?trialAmount(t,'本月薪資試算'):
+   payTotal(ready?'本月預估實領':'本月薪資試算',ready?t.estimate.net:knownAmount(t))+
+   '<p>'+(ready?'已計入本月補助、保費與個人加扣款':'已知項目小計 · 預估實領待補')+'</p>'
+ const hero=sec(tag+money+counts,'green live-total my-trial')
+ const avg=t.sessions?row('每診平均',averageLabel(t.real,t.sessions)):''
+ if(n===4)return picker()+hero+distribution(t,t.real,avg)+jump('查看本月試算',2)
+ const split=[['開診費',t.sessionPay],['協助開單',t.assistPay],['基本看診抽成',t.basic],['醫令加成',t.gain],['倒扣',t.loss]]
+ if(!t.estimate&&t.parking)split.push(['每月停車補助',t.parking])
+ const breakdown='<details class="live-fold trial-breakdown"><summary>試算明細</summary>'+
+  split.map(([label,amount])=>row(label,dollar(amount))).join('')+avg+'</details>'
+ return picker()+hero+(t.estimate?personalAmounts(t,ready):'')+breakdown+'<p class="trial-guide">依截止日累計，整月加扣款只計一次。診所更新後會自動重算，實領以正式薪資單為準。</p>'
+}
+function welcomeDoctor(){
+ return sec('<div class="welcome-art">'+pic(5,false)+'</div><div class="identity">'+icon('check')+'已驗證本人 Gmail</div>'+
+   '<h3>尚無已發布薪資</h3><p>診所上傳並核對當月報表後，這裡會顯示您的薪資試算。</p>'+
+   jump('查看登入帳號',6),'empty-pay')
+}
+function doctorRow(r){
+ const content='<span class="doctor-name">'+esc(r.name)+'</span><b>'+dollar(r.net)+'</b>'+chip(r)
+ return btn(content,"choose('"+r.id+"',ym,11)",'row doctor-line')
+}
+function manageAccounts(docs){
+ const registered=docs.filter(([d])=>state.accounts[d]).length
+ const filter=groups([['all','全部',docs.length],['registered','已登記',registered],['missing','待確認',docs.length-registered]],'依登入信箱篩選')
+ const link=state.registryUrl?'<a href="'+esc(state.registryUrl)+'" target="_blank" rel="noopener">編輯登記表 ↗</a>':''
+ const tip=link?'在登記表 C 欄填入本人 Gmail，更新後請重新整理。':'需要新增或更改 Gmail 時，請聯絡診所擁有者。'
+ const head='<div class="list-title">'+h('醫師登入信箱')+link+'</div>'
+ const accounts=docs.filter(([d])=>listFilter==='all'||(state.accounts[d]?'registered':'missing')===listFilter).map(([d,name])=>{
+  const email=state.accounts[d]
+  const invite=email?btn(icon('mail')+'寄送啟動邀請',"send('invite',{to:state.accounts['"+d+"']},17,'"+d+"')",'invite-one'):''
+  return '<div class="account-card"><div class="contact-name"><strong>'+esc(name)+'</strong>'+
+   '<span class="chip '+(email?'':'gold')+'">'+(email?'已登記':'待確認')+'</span></div>'+invite+
+   '<div class="address">'+(email?esc(email):'尚無可用的 Gmail')+'</div></div>'
+ }).join('')
+ const ownerLinks=state.sheet?'<a href="'+esc(state.sheet)+'" target="_blank" rel="noopener">開啟月薪資料 ↗</a>':''
+ const shortcuts=sec(h('管理工具')+'<div class="quick-links">'+jump('發布管理',15)+jump('薪資提問',16)+jump('醫師薪資參數',13)+jump('異動紀錄',18)+rosterLink()+ownerLinks+'</div>','admin-tools')
+ return (state.netMonth&&!hide?sec(netShortcut(),'net-shortcut'):'')+head+filter+sec((accounts||'<p>沒有符合的帳號</p>')+'<p class="hint">'+tip+'</p>','account-list')+
+  deliveryLog()+shortcuts+'<div class="current-account">管理者 · '+esc(state.user)+'</div>'
+}
+const el=id=>document.getElementById(id),root=el('root')
+let state=null,page=1,id='',ym='',busy=false,hide=false,editorMonth='',mode='all'
+const titles=['','登入','我的薪資','薪資計算明細','門診分析','年度統計','個人設定','薪資單預覽','確認薪資','提出疑問','全體薪資總覽','醫師薪資紀錄','薪資輸入','健保與單價','薪資核對','發布管理','薪資提問','帳號管理','異動紀錄','出診月曆','班表與開診費']
+const verbs={invite:'寄送啟動邀請',remind:'補寄薪資通知',account:'帳號設定',rule:'更新參數',estimate:'本月加扣款',draft:'儲存草稿',publish:'發布薪資',ask:'提出疑問',reply:'回覆提問',confirm:'確認薪資'}
+const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
+const dollar=n=>hide?'••••':Number.isFinite(n)?'$'+n.toLocaleString('zh-TW',{maximumFractionDigits:2}):'—'
+const date=v=>v?(+v.slice(0,4)-1911)+' 年 '+Number(v.slice(5))+' 月':'尚無月份'
+const pic=(k,h=true)=>'<span class="pic '+(h?'herb':'')+'" style="--x:'+k%3*50+'%;--y:'+Math.floor(k/3)*50+'%"></span>'
+const btn=(t,fn,c='btn')=>'<button type="button" class="'+c+'" onclick="'+esc(fn)+'">'+t+'</button>'
+const jump=(t,n)=>btn(t,'go('+n+')','row')
+const row=(t,v)=>'<div class="row"><span>'+t+'</span><b>'+v+'</b></div>'
+const sec=(html,c='')=>'<section class="'+c+'">'+html+'</section>'
+const h=t=>'<h3>'+t+'</h3>',note=t=>'<div class="note">'+t+'</div>'
+const field=(k,t,v='',type='number')=>'<label>'+t+'<input id="'+k+'" type="'+type+'" value="'+esc(v)+'" step="0.01"></label>'
+const readonly=(k,t,v)=>field(k,t,v).replace('<input ','<input readonly aria-readonly="true" ')
+const val=k=>el(k).value.trim(),num=k=>val(k)===''?NaN:Number(val(k))
+const options=(items,v)=>items.map(([key,label])=>'<option value="'+esc(key)+'" '+(v===key?'selected':'')+'>'+esc(label)+'</option>').join('')
+const select=(items,v,fn)=>'<select onchange="'+esc(fn)+'">'+options(items,v)+'</select>'
+const status=r=>r.confirmed?'已確認':r.published?'已發布':r.issues.length?'待核對':r.draft?'草稿':'尚未發布'
+const chip=r=>'<span class="chip '+(r.issues.length?'orange':r.published?'':'gold')+'">'+status(r)+'</span>'
+const tally=(rs,k)=>rs.reduce((s,x)=>s+x[k],0)
+const newest=rs=>rs.map(r=>r.ym).sort().pop()||''
+const live=typeof livePayroll==='undefined'?null:livePayroll
+function personalTrial(data){
+ const t=data?.trial
+ if(!t||data.admin!==false||!Object.hasOwn(data.names,t.id)||Object.keys(data.names).length!==1||
+    !/^20\d\d-(0[1-9]|1[0-2])$/.test(t.ym)||typeof t.through!=='string'||!t.through.startsWith(t.ym+'-')||
+    data.records.some(r=>r.ym===t.ym&&r.published))return null
+ if(t.estimate){
+  const {insurance,labor,bonus,deduction,net}=t.estimate
+  const parts={parking:t.parking,insurance,labor,bonus,deduction}
+  if(!netPartsValid_(parts)||!partMoney_(t.gross)||netPreview_(t.gross,parts)!==net||
+     (t.parking===null?null:Math.round((t.gross+t.parking)*100)/100)!==t.payable)return null
+ }else if(('parking' in t||'payable' in t)&&(!Number.isFinite(t.parking)||t.parking<0||
+     !Number.isFinite(t.payable)||Math.round((t.gross+t.parking)*100)/100!==t.payable))return null
+ return t
+}
+const lastMonth=data=>personalTrial(data)?.ym||(live?live.newestMonth(data):newest(data.records))
+function doctorMonth(previous,next,month){
+ if(!month||month===lastMonth(previous))return lastMonth(next)
+ return next.records.some(r=>r.ym===month)||personalTrial(next)?.ym===month?month:lastMonth(next)
+}
+const rulesFor=(d,m)=>state.rules.filter(r=>r.id===d&&r.ym<=m).sort((a,b)=>b.ym.localeCompare(a.ym)||b.rev-a.rev)
+function notify(msg){
+ const banner=el('notice')
+ banner.textContent=msg;banner.hidden=!msg
+ root.style.setProperty('--notice-height',banner.offsetHeight+'px')
+}
+function logout(){if(!demo)forgetLogin();epoch++;state=null;id=ym=editorMonth='';hide=false;mode='all';go(1)}
+let epoch=0
+async function call(cmd=null,target=page,role){
+ if(busy)return
+ busy=true;document.body.classList.add('busy');notify('正在核對資料…')
+ const ticket=++epoch
+ try{
+  const data=await transport(cmd,role)
+  if(ticket!==epoch)return
+  if(!state){id=Object.keys(data.names)[0];ym=lastMonth(data);target=data.admin?10:2;hide=false;try{hide=localStorage.getItem('mask:'+data.user)==='1'}catch{}}
+  else if(!cmd&&!data.admin&&[2,4].includes(target))ym=doctorMonth(state,data,ym)
+  else if(!cmd&&target===10&&data.admin&&ym===lastMonth(state)){
+   if(editorMonth===ym)editorMonth=lastMonth(data)
+   ym=lastMonth(data)
+  }
+  if(!demo&&state&&(state.user!==data.user||state.admin!==data.admin||(!data.admin&&!Object.hasOwn(data.names,id)))){
+   logout();notify('帳號或權限已變更，請重新登入。');return
+  }
+  if(demo&&state?.admin!==data.admin){trail.length=0;currentView=null;pendingOnly=false}
+  edits=new WeakMap()
+  state=data
+  if(cmd?.op==='draft')ym=cmd.ym
+  if(cmd?.op==='estimate'&&state.netMonth?.ym===cmd.ym&&state.netMonth.byId[cmd.id])id=cmd.id
+  if(!state.names[id])id=Object.keys(state.names)[0]
+  if(!ym)ym=lastMonth(data)
+  live?.clear()
+  doctorUpdates.clear()
+  go(target)
+  if(cmd?.op==='estimate'){
+   const current=state.netMonth?.ym===cmd.ym&&state.netMonth.byId[cmd.id]?.parts
+   if(!current||Object.keys(cmd.parts).some(k=>current[k]!==cmd.parts[k])){
+    notify('儲存結果待確認，請重新整理後核對本月加扣款。')
+   }else{
+    notify('本月加扣款已更新 · '+state.names[cmd.id]+'。未發布或寄信。')
+    try{const ch=new BroadcastChannel('physician-payroll-month-refresh');ch.postMessage('refresh');ch.close()}catch{}
+   }
+  }else if(cmd)notify((data.mailResult?((cmd.op==='publish'?'薪資已發布，':'')+data.mailResult):verbs[cmd.op]+'已完成'))
+ }catch(e){
+  if(ticket!==epoch)return
+  const message=String(e.message||e).replace(/^Error: /,'')
+  if(!cmd||!state?.admin||/已失效|帳號不一致|限診所帳號|無查詢或操作權限/.test(message))logout()
+  notify(message)
+ }
+ finally{busy=false;document.body.classList.remove('busy')}
+}
+// Revalidate the signed-in physician on every read. Tab signals carry no data.
+// Never reload an open question, approval dialog or administrator form.
+const doctorUpdates=(()=>{
+ let timer,channel,pending,dirty=false,lastCheck=0
+ const active=()=>!demo&&state?.admin===false&&[2,4].includes(page)
+ function clear(){
+  clearInterval(timer);timer=null;pending=null;lastCheck=0;dirty=false
+  channel?.close();channel=null
+ }
+ async function sync(){
+  if(!active()||document.hidden||busy||pending||root.querySelector('dialog[open]:not(.net-box)'))return
+  const previous=state,ticket=epoch,job=pending={}
+  const valid=()=>job===pending&&previous===state&&ticket===epoch
+  lastCheck=Date.now();dirty=false
+  try{
+   const next=await transport(null)
+   if(!valid())return
+   if(next?.admin!==false||next.user!==previous.user||Object.keys(next.names).length!==1||next.names[id]!==previous.names[id]){
+    logout();notify('帳號或權限已變更，請重新登入。');return
+   }
+   if(!active()){dirty=true;return}
+   if(JSON.stringify(next)===JSON.stringify(previous))return
+   ym=doctorMonth(previous,next,ym)
+   state=next
+   go(page)
+  }catch(e){
+   if(!valid())return
+   if(e.loginEnded||!live){logout();notify('登入已失效，請重新登入。');return}
+   if(active())notify('暫時無法更新，請以畫面標示的截止日為準。')
+  }finally{
+   if(job===pending){pending=null;if(dirty)sync()}
+  }
+ }
+ function screen(){
+  if(demo||state?.admin!==false){clear();return}
+  if(!timer){
+   lastCheck=Date.now()
+   timer=setInterval(()=>{if(Date.now()-lastCheck>55000)sync()},60000)
+   try{
+    channel=new BroadcastChannel('physician-payroll-month-refresh')
+    channel.onmessage=e=>{if(e.data==='refresh'){dirty=true;sync()}}
+   }catch{}
+  }
+  if(dirty||Date.now()-lastCheck>55000)sync()
+ }
+ function focus(){if(active()&&!document.hidden&&(dirty||Date.now()-lastCheck>5000))sync()}
+ window.addEventListener('focus',focus)
+ document.addEventListener('visibilitychange',focus)
+ return {clear,screen}
+})()
+function send(op,extra={},target=page,d=id,m=ym){
+ if(busy||!state||root.querySelector('dialog[open]'))return
+ const command={op,id:d,ym:m,version:state.version,...extra}
+ confirmAction(op,state.names[d],m,extra,()=>call(command,target))
+}
+// Only the current login can navigate these views. Nothing goes into browser history or storage.
+const trail=[]
+let currentView=null,pendingOnly=false,edits=new WeakMap(),listFilter='all'
+root.addEventListener('input',event=>{
+ if([12,13].includes(page)&&event.target.matches('textarea,input[type=number],.entry input'))currentView.edited=true
+})
+// Keep unsent form entries only until a refresh, operation or logout. Never restore approvals.
+function keepEdits(view){
+ if(![9,12,13,16].includes(view.n))return
+ const fields=[...root.querySelectorAll('main textarea[id], main input[type=number][id]:not([readonly])')]
+ const lines=el('lines')?[...el('lines').querySelectorAll('.entry')].map(entry=>[...entry.querySelectorAll('input')].map(i=>i.value)):null
+ if(fields.length)edits.set(view,{values:fields.map(i=>[i.id,i.value]),lines})
+}
+function resumeEdits(view){
+ const draft=edits.get(view)
+ if(!draft||view.id!==id||view.ym!==ym||view.editorMonth!==editorMonth)return
+ for(const [key,value] of draft.values){
+  const input=el(key)
+  if(input&&!input.readOnly)input.value=value
+ }
+ if(draft.lines&&el('lines'))el('lines').innerHTML=draft.lines.map(entry).join('')
+}
+function backPage(){
+ if(busy||!state||root.querySelector('dialog[open]'))return
+ const last=trail.pop()
+ if(!last)return
+ id=Object.hasOwn(state.names,last.id)?last.id:Object.keys(state.names)[0]
+ ym=state.admin?last.ym:doctorMonth(state,state,last.ym);editorMonth=last.editorMonth;mode=last.mode;pendingOnly=last.pendingOnly
+ listFilter=last.listFilter||'all'
+ go(last.n,last)
+}
+function showGroup(value){
+ if(!state?.admin||busy||value===listFilter)return
+ const allowed=page===15?['all','ready','blocked','sent']:page===17?['all','registered','missing']:[]
+ if(!allowed.includes(value))return
+ listFilter=value
+ go(page)
+}
+function groups(options,label){
+ return '<div class="filter-bar" role="group" aria-label="'+esc(label)+'">'+options.map(([key,text,count])=>
+  '<button type="button" aria-label="'+esc(text)+'" aria-pressed="'+(key===listFilter)+'" onclick="showGroup(&#39;'+key+'&#39;)">'+esc(text)+'<b>'+count+'</b></button>'
+ ).join('')+'</div>'
+}
+function filterReview(){
+ if(!state?.admin||page!==14)return
+ pendingOnly=!pendingOnly
+ go(14)
+}
+function pendingReview(){
+ if(state?.admin)go(14,null,true)
+}
+function go(n,back,pending=false){
+ if(!state)n=1
+ if(n===20&&!state?.admin)n=2
+ page=n;notify('')
+ if(n===1){
+  live?.clear()
+  doctorUpdates.clear()
+  trail.length=0;currentView=null;pendingOnly=false;edits=new WeakMap();listFilter='all'
+  root.innerHTML=loginPage();window.scrollTo(0,0)
+  if(!demo)prepareGmail()
+  return
+ }
+ const previous=trail[trail.length-1]
+ if(!back&&!busy&&previous?.n===n&&previous.ym===ym&&[14,15].includes(n)&&[14,15].includes(currentView?.n))return backPage()
+ const repeat=currentView?.n===n
+ if(!back&&(!repeat||currentView.ym!==ym))listFilter='all'
+ const leaving=!back&&currentView
+ if(leaving){
+  leaving.y=window.scrollY
+  leaving.expanded=[...root.querySelectorAll('main details')].map(d=>d.open)
+  if(!busy)keepEdits(leaving)
+ }
+ if(!back&&!repeat&&leaving){
+  trail.push(leaving)
+  if(trail.length>60)trail.shift()
+  if(n===14)pendingOnly=pending
+ }
+ const a=state.admin,labels=a?['總覽','薪資','核對','管理']:['薪資','門診','年度','個人'],dest=a?[10,12,14,17]:[2,4,5,6]
+ const active=a?(n===12||n===13||n===20?1:n===14||n===15?2:n>=16||n===6?3:0):(n>=4&&n<=6?n-3:0)
+ let k=[0,0,4,1,4,0,4,1,6,7,5,6,1,3,7,6,7,8,8,4,3][n],plant=(n+1)%3
+ const header=trail.length?subHeader(n,k):'<header><div><div class="brand">瑞恩中醫　'+(demo?'演練':a?'管理者':'醫師')+'</div><h2>'+titles[n]+'</h2><div class="tag">'+(a&&[10,14,15,16,17,18].includes(n)?'院務管理':esc(state.names[id]))+'</div></div>'+pic(k,[4,11,13,14,18].includes(n))+pic(plant).replace('pic herb','pic herb accent')+'<span class="sample">'+['人參','菊花','枸杞'][plant]+'</span></header>'
+ const foot='<footer>'+dest.map((v,j)=>btn(pic((a?[3,7,6,5]:[7,2,1,4])[j],a?j===1:j===0)+labels[j],'go('+v+')',active===j?'on':'')).join('')+'</footer>'
+ const tools='<div class="tools">'+btn(icon('refresh')+'重新整理','call()','')+btn(icon(hide?'hidden':'eye')+(hide?'顯示金額':'隱藏金額'),'toggleMask()','')+btn(icon('logout')+(demo&&n===6?'登出帳號':'登出'),'logout()','')+'</div>'
+ const switcher=a&&[3,4,5,7,11,19].includes(n)?doctorSwitcher():''
+ root.innerHTML='<article data-page="'+n+'">'+header+'<main>'+switcher+body(n)+tools+'</main>'+foot+'</article>'
+ root.querySelector('footer .on')?.setAttribute('aria-current','page')
+ const sameRecord=repeat&&leaving&&leaving.id===id&&leaving.ym===ym&&leaving.editorMonth===editorMonth
+ const restore=back||(sameRecord&&leaving)
+ if(restore)resumeEdits(restore)
+ if(n===12&&!hide)preview()
+ if(n===6){const src=localStorage.getItem('face:'+state.user);if(src){el('avatar').src=src;el('avatar').hidden=false}}
+ if(restore)root.querySelectorAll('main details').forEach((d,i)=>{if(i<restore.expanded.length)d.open=restore.expanded[i]})
+ currentView={n,id,ym,editorMonth,mode,pendingOnly,listFilter}
+ if(restore&&edits.has(restore)){
+  currentView.edited=restore.edited
+  edits.set(currentView,edits.get(restore))
+ }
+ if(!repeat)root.querySelector('header h2[tabindex]')?.focus({preventScroll:true})
+ window.scrollTo(0,restore?.y||0)
+ live?.screen()
+ doctorUpdates.screen()
+}
+function subHeader(n,k){
+ const review=n===14||n===15
+ const side=review?'<button type="button" class="next-task" aria-label="'+(n===14?'前往發布管理':'前往薪資核對')+'" onclick="go('+(n===14?15:14)+')">'+(n===14?'發布管理':'薪資核對')+icon('right')+'</button>':pic(k,[4,11,13,18].includes(n))
+ const tag=[12,13,20].includes(n)?esc(state.names[id])+' · '+date(editorMonth||ym):[2,3,4,5,6,7,8,9,11,19].includes(n)?esc(state.names[id]):demo?'演練':'瑞恩中醫'
+ return '<header class="subhead">'+btn(icon('left')+'上一頁','backPage()','back-page')+
+  '<div class="page-heading"><h2 tabindex="-1">'+titles[n]+'</h2><div class="tag">'+tag+'</div></div>'+side+'</header>'
+}
+function selectedDoctor(){return id}
+function discardChanges(){
+ return !currentView?.edited||window.confirm('這位醫師本月有未儲存的內容。要放棄變更並切換嗎？')
+}
+function switchDoctor(value){
+ if(value===id)return
+ if(!discardChanges()){root.querySelector('.editor-head select').value=id;return}
+ id=value;go(page)
+}
+function changePayMonth(input){
+ if(input.value===editorMonth)return
+ if(!input.value||!discardChanges()){input.value=editorMonth;return}
+ editorMonth=input.value;go(page)
+}
+function choose(d,m,n){id=d;ym=m;editorMonth=m;go(n)}
+function picker(){
+ const all=state.admin&&[10,14,15].includes(page)
+ const t=personalTrial(state)
+ const extra=t&&[2,4].includes(page)?[t.ym]:all&&live?live.months(state):[]
+ const ms=[...new Set([...state.records.filter(r=>all||r.id===id).map(r=>r.ym),...extra])].sort()
+ return monthControl(ms,ym)
+}
+function totals(r){
+ return (r.parking?row('薪資小計',dollar(r.subtotal))+row('停車補助','＋ '+dollar(r.parking)):'')+
+  row('應發薪資',dollar(r.gross))+row('個人健保','− '+dollar(r.insurance))+row('個人勞保','− '+dollar(r.labor??0))+row('實領薪資',dollar(r.net))
+}
+function payBreakdown(r){
+ return (r.parking?'小計 '+dollar(r.subtotal)+' ＋ 停車補助 '+dollar(r.parking)+'<br>':'')+
+  '應發 '+dollar(r.gross)+'　− 個人健保 '+dollar(r.insurance)+'　− 個人勞保 '+dollar(r.labor??0)
+}
+function averageLabel(total,visits){
+ const average=averageVisits_(total,visits)
+ return average===''?'':average.toFixed(1)+' 人次'
+}
+function stats(r){
+ const cells=[['開診',r.visits+' 診'],['門診',r.total+' 人次'],['協助開單',r.orders+' 人次'],['每診平均',averageLabel(r.total,r.visits)]]
+ return sec(cells.map(([title,value])=>'<div><span>'+title+'</span><b>'+esc(value)+'</b></div>').join(''),'compact-stats')
+}
+function details(r,print=false){
+ if(!r.items.length)return note('原表僅有月薪總額，尚無逐項明細。')
+ return r.items.filter(x=>!print||!r.parking||x[0]!=='停車補助').map(([t,q,v,p])=>{
+  const detail=(q==null||q===''?'未列數量':'數量 '+esc(q))+(p!=null?' × '+dollar(p):'')
+  return print?row(esc(t)+'<br><small>'+detail+'</small>',dollar(v)):
+   '<details class="inline-fold detail-line"><summary>'+esc(t)+' <span>'+dollar(v)+'</span></summary><div class="hint">'+detail+'</div></details>'
+ }).join('')
+}
+function miniPay(r,name,breakdown=true){
+ return sec('<div class="review-heading"><strong>'+name+' · '+date(r.ym)+'</strong>'+chip(r)+'</div>'+
+  '<div class="estimate">實領薪資 <strong>'+dollar(r.net)+'</strong></div>'+
+  (breakdown?'<div class="estimate-parts">'+payBreakdown(r)+'</div>':''),'mini-pay')
+}
+function yearView(mine){
+ const years=[...new Set(mine.map(x=>x.ym.slice(0,4)))]
+ const y=years.includes(ym.slice(0,4))?ym.slice(0,4):newest(mine).slice(0,4)
+ const list=mine.filter(x=>x.ym.startsWith(y)).sort((x,z)=>z.ym.localeCompare(x.ym))
+ if(!list.length)return note('尚無年度薪資')
+ const sum=tally(list,'net'),max=Math.max(...list.map(x=>x.net),1)
+ const year=select(years.map(v=>[v,(+v-1911)+' 年度']),y,'ym=newest(state.records.filter(r=>r.id===selectedDoctor()&&r.ym.startsWith(this.value)));go(5)')
+ const months=list.map(x=>{
+  const detail='<span>'+date(x.ym)+' <small>'+x.visits+' 診</small></span><b>'+dollar(x.net)+'</b>'
+  const bar=hide?'':'<span class="year-value" aria-hidden="true" style="width:'+Math.max(0,Math.min(100,x.net*100/max))+'%"></span>'
+  return btn(detail+bar,"choose(selectedDoctor(),'"+x.ym+"',3)",'row year-month')
+ }).join('')
+ return '<label class="switcher">查看年度'+year+'</label>'+sec(payTotal('累計實領薪資',sum,8)+list.length+' 個月　平均 '+dollar(sum/list.length),'green')+
+  sec(h('各月實領')+months,'year-list')
+}
+function body(n){
+ const a=state.admin,rs=state.records,all=rs.filter(r=>r.ym===ym),mine=rs.filter(r=>r.id===id),r=mine.find(r=>r.ym===ym),name=esc(state.names[id])
+ const open=state.questions.filter(q=>!q.reply)
+ if(n===6)return profile()
+ if(n===16)return questions()
+ if(n===19)return picker()+(r?.duty?dutyCalendar(r.duty,r.published?'實際出診':'草稿出診'):note(r?'本月只有開診總數，沒有逐日出診紀錄。':'尚無可查閱的逐日出診紀錄。'))+jump('返回薪資',a?11:2)
+ if(n>=10&&n!==11)return adminPage(n,all,open)
+ const trial=personalTrial(state)
+ if(!r&&trial?.ym===ym&&trial.id===id&&[2,4].includes(n))return trialPage(trial,n)
+ if(!a&&state.trialPending&&[2,4].includes(n)&&!r)return sec(h('本月試算核對中')+'<p>診所核對完成後，這裡會自動更新。</p>')
+ if(!a&&trial&&!mine.length&&n===5)return sec(h('尚無已發布薪資')+'<p>年度統計只計入已發布的實領薪資。</p>'+jump('查看本月試算',2))
+ if(!a&&!mine.length)return welcomeDoctor()
+ if(n===5)return yearView(mine)
+ if(!r)return note('目前沒有可查閱的薪資。薪資發布後才會顯示。')+(a?jump('回到全體總覽',10):'')
+ const calendar=r.duty?jump(a?'查看出診月曆':'我的出診月曆',19):''
+ if(n===2||n===11){
+  const pay=sec(payTotal('本月實領薪資',r.net)+'<div class="pay-split">'+payBreakdown(r)+'</div>','green')
+  const links=sec('<div class="quick-links">'+jump('薪資計算明細',3)+jump('預覽薪資單',7)+calendar+(a?jump('門診分析',4)+jump('年度統計',5):'')+'</div>','link-panel')
+  const action=a?btn('建立修訂草稿',"editorMonth=ym;go(12)"):btn('核對本月薪資','go(8)')
+  const status=a?review(r):r.confirmed?note('已確認 '+esc(r.confirmed)):open.some(q=>q.id===id&&q.ym===ym)?jump('查看提問進度',16):''
+  const waiting=!a&&state.trialPending&&ym===newest(mine)?note('本月試算核對中。下方是已發布的薪資。'):''
+  return waiting+picker()+pay+status+(a?links+action:action+links)+stats(r)
+ }
+ if(n===3)return miniPay(r,name)+sec(h('薪資項目')+details(r),'item-summary')+calendar+(a?review(r):'')+btn('預覽薪資單','go(7)')
+ if(n===4)return picker()+stats(r)+calendar+distribution(r,r.total,row('每診平均實領',r.visits?dollar(r.net/r.visits):'—'))
+ if(n===7)return sec('<center>瑞恩中醫診所<h2>醫師薪資單</h2>'+date(ym)+'　'+name+'<br>'+chip(r)+'</center>'+details(r,true)+'<hr>'+totals(r),'paper')+btn('列印／另存 PDF','window.print()')+(trail[trail.length-1]?.n===3?'':jump('查看計算明細',3))
+ if(n===8){
+  const action=r.confirmed?note('已確認 '+esc(r.confirmed)):open.some(q=>q.id===id&&q.ym===ym)?note('提問尚待回覆'):btn('確認本月薪資',"send('confirm',{},8)")
+  return miniPay(r,name)+sec(jump('查看完整計算明細',3)+calendar+jump('查看門診人次',4),'link-panel')+action+
+   '<div class="question-links">'+btn('提出疑問','go(9)','btn white')+btn('查詢回覆','go(16)','btn white')+'</div>'
+ }
+ if(n===9)return miniPay(r,name,false)+sec('<label class="reason-label">想確認哪一項？<textarea id="question" maxlength="800" placeholder="請填寫薪資項目和問題"></textarea></label>'+btn('送出問題',"send('ask',{text:val('question')},16)"))+jump('返回確認',8)
+}
+function profile(){
+ const photo='<details class="fold avatar-settings"><summary>更換大頭照</summary><input aria-label="選擇大頭照" type="file" accept="image/*" onchange="photo(this)">'+btn('移除照片',"localStorage.removeItem('face:'+state.user);go(6)",'row')+'</details>'
+ const preference=typeof prefs==='undefined'?btn('登入時隱藏金額　'+(localStorage.getItem('mask:'+state.user)==='1'?'開':'關'),"localStorage.setItem('mask:'+state.user,localStorage.getItem('mask:'+state.user)==='1'?'0':'1');go(6)",'row'):''
+ return sec('<img id="avatar" class="profile" alt="大頭照" hidden><div class="review-heading"><strong>'+esc(state.names[id])+'</strong><span class="chip">'+esc(id)+'</span></div><div class="address">'+esc(state.user)+'</div>'+jump('我的提問紀錄',16)+preference,'profile-summary')+
+  photo+'<p class="hint">大頭照與隱藏偏好只保留在這個瀏覽器。</p>'
+}
+function photo(input){
+ let file=input.files[0],user=state.user
+ if(!file)return
+ const img=new Image()
+ img.onload=()=>{let c=document.createElement('canvas');c.width=c.height=160;c.getContext('2d').drawImage(img,0,0,160,160);localStorage.setItem('face:'+user,c.toDataURL('image/jpeg'));URL.revokeObjectURL(img.src);if(state?.user===user)go(6)}
+ img.src=URL.createObjectURL(file)
+}
+function questions(){
+ const questions=state.questions.slice().reverse()
+ if(!questions.length)return sec('目前沒有提問','review-empty')
+ if(state.admin)questions.sort((a,b)=>Number(!!a.reply)-Number(!!b.reply))
+ return questions.map(q=>{
+  const who=state.admin?esc(state.names[q.id])+' · ':''
+  const header='<div class="review-heading"><strong>'+who+date(q.ym)+'</strong><span class="chip '+(q.reply?'':'gold')+'">'+(q.reply?'已回覆':'待回覆')+'</span></div>'
+  const body='<small>'+esc(q.at)+'</small><p>'+esc(q.text)+'</p>'
+  const answer=q.reply?'<div class="answer"><b>回覆</b><p>'+esc(q.reply)+'</p></div>':
+   state.admin?'<textarea aria-label="回覆 '+esc(state.names[q.id])+'" placeholder="輸入回覆" maxlength="800" id="q'+q.qid+'"></textarea>'+btn('送出回覆',"send('reply',{text:val('q"+q.qid+"'),qid:"+q.qid+"},16,'"+q.id+"','"+q.ym+"')"):''
+  return sec(header+body+(q.reply&&state.admin?'<details class="inline-fold"><summary>查看回覆</summary>'+answer+'</details>':answer),'question-card')
+ }).join('')
+}
+function issueText(issue,r,detail){
+ const extra=/^未命名欄 (-?\d+(?:\.\d+)?) 元待確認$/.exec(issue)
+ if(extra)return '請確認 '+dollar(Number(extra[1]))+' 的用途'
+ const delta=/^實支差額 (-?\d+(?:\.\d+)?)$/.exec(issue)
+ if(delta)return '實領與應發扣除健保、勞保後相差 '+dollar(Math.abs(Number(delta[1])))
+ if(issue==='原檔總計與支付不符'){
+  const diff=r.fileTotal-(r.subtotal??r.gross)
+  if(detail&&Number.isFinite(r.fileTotal)&&Number.isFinite(r.gross)&&diff)return (r.parking?'原檔合計比薪資小計':'原檔合計比應發薪資')+(diff>0?'多 ':'少 ')+dollar(Math.abs(diff))
+  return r.parking?'原檔合計和薪資小計不同':'原檔合計和應發薪資不同'
+ }
+ const labels={'門診分類合計不符':'各科人次加總和總人次不同','金額或人次缺值':'金額或人次缺漏，請核對原檔','明細與原檔不符':'明細加總和原檔合計不同','原檔月份不符':'原檔月份和薪資月份不同'}
+ return Object.hasOwn(labels,issue)?labels[issue]:String(issue)
+}
+function reasons(r,detail=false){
+ if(!r.issues.length)return ''
+ if(hide)return '<span class="reasons">顯示金額後可查看核對原因</span>'
+ const messages=[...new Set(r.issues.map(x=>issueText(x,r,detail)))]
+ const summary=detail?messages:messages.slice(0,2)
+ if(summary.length<messages.length)summary.push('另有 '+(messages.length-summary.length)+' 項待確認')
+ return '<span class="reasons">'+summary.map(s=>'<span>'+esc(s)+'</span>').join('')+'</span>'
+}
+function recordLink(r,badge,detail='明細'){
+ const summary='<span class="review-heading"><strong>'+esc(r.name)+'</strong>'+badge+'</span>'+
+  '<span class="take-home">實領 <b>'+dollar(r.net)+'</b></span><span class="see-more">'+detail+icon('right')+'</span>'+reasons(r)
+ return btn(summary,"choose('"+r.id+"',ym,11)",'review-link')
+}
+function reviewList(list,open){
+ const pending=list.filter(r=>r.issues.length),shown=pendingOnly?pending:list
+ const filter='<div class="review-filter"><span aria-live="polite">'+(pendingOnly?'待核對 '+pending.length+' 位':'本月共 '+list.length+' 位醫師')+'</span>'+
+  '<button type="button" aria-label="'+(pendingOnly?'顯示全部':'只看待核對')+'" aria-pressed="'+pendingOnly+'" onclick="filterReview()">'+
+  (pendingOnly?'顯示全部':'只看待核對 <b>'+pending.length+'</b>')+'</button></div>'
+ const cards=shown.map(r=>sec(recordLink(r,chip(r))+(open.some(q=>q.id===r.id&&q.ym===r.ym)?jump('先回覆醫師提問',16):''),'review-card')).join('')
+ return picker()+filter+(cards||sec(pendingOnly?'本月沒有待核對的薪資':'本月沒有薪資紀錄','review-empty'))
+}
+function review(r){
+ const remarks=r.reason||r.note
+ const details=(r.fileTotal!=null&&r.fileTotal!==''?row('原檔合計',dollar(r.fileTotal)):'')+
+  (!hide&&remarks&&!r.issues.includes(remarks)?'<p>'+esc(remarks)+'</p>':'')+
+  (state.source?'<a href="'+esc(state.source)+'" target="_blank" rel="noopener">開啟原檔清冊 ↗</a>':'')
+ return sec('<div class="check-title">'+h('核對結果')+chip(r)+'</div>'+reasons(r,true)+
+  (details?'<details class="source-check"><summary>查看原檔與備註</summary>'+details+'</details>':''),'check-result')
+}
+function entry(line=['','','']){
+ return '<div class="entry"><input aria-label="項目名稱" placeholder="項目名稱，如門診抽成" maxlength="80" value="'+esc(line[0])+'"><input type="number" step="0.01" aria-label="數量" placeholder="數量" value="'+esc(line[1])+'"><input type="number" step="0.01" aria-label="單價或扣款" placeholder="單價／扣款" value="'+esc(line[2])+'">'+btn('×','removePayItem(this)','').replace('<button ','<button aria-label="移除這個項目" ')+'</div>'
+}
+function payload(){
+ return {visits:num('visits'),orders:num('orders'),internal:num('internal'),injury:num('injury'),both:num('both'),parking:num('parking'),labor:num('labor'),adjust:num('adjust'),lines:[...document.querySelectorAll('.entry')].map(el=>[...el.querySelectorAll('input')].map((x,j)=>j?x.valueAsNumber:x.value)),reason:val('reason')}
+}
+function editorReview(){
+ return dutyReview_(state.duty,id,editorMonth,state.records.find(r=>r.id===id&&r.ym===editorMonth))
+}
+function monthSource(m){
+ const f=state.monthly?.[m]
+ return f?.byId?f:state.assists
+}
+function payrollHold(r){
+ const parking=parkingHold_(state.parkingPlan,r)
+ if(parking)return parking
+ if(staleRule_(state.rules||[],r))return '薪資參數已更新，請重新核對並儲存草稿。'
+ const reason=orderHold_(monthSource(r.ym),r)
+ if(reason&&(r.orderBasis?.[3]==='月結試算'||state.monthly?.[r.ym]?.byId))return '全月試算已更新或尚待核對。請重新核對班表與月結試算，帶入最新資料並儲存草稿。'
+ return reason
+}
+function latestIntake(){
+ return state?.admin&&state.monthly?state.monthly[Object.keys(state.monthly).sort().pop()]:null
+}
+function intakeSummary(){
+ if(!state?.admin||!state.monthly)return ''
+ const last=latestIntake()
+ const link='<a class="row" href="../month-end/" target="_blank" rel="noopener noreferrer">行政月結　上傳報表與試算 ↗</a>'
+ if(!last)return sec(link)
+ const status=date(last.ym)+'　'+esc(last.status)+' 第 '+last.rev+' 版'
+ return sec(link+note(status+'，截至 '+esc(last.through)+'。'+(last.pay?'請依序核對各醫師的薪資。':last.status==='待核對'?'請先核對班表與計薪項目，再重新試算。':'月底請重新匯出整月資料。'))+
+  (last.pay&&!hide?btn('核對全月試算','openFullMonth()','btn white'):''))
+}
+function openFullMonth(){
+ const last=state?.admin&&(state.monthly?.[ym]||latestIntake())
+ if(!last?.pay||hide)return
+ if(!last.pay[id])id=Object.keys(last.pay)[0]
+ editorMonth=last.ym
+ go(12)
+}
+function monthlyPay(){
+ return state?.admin?state.monthly?.[editorMonth]?.pay?.[id]:null
+}
+function monthlyCard(r){
+ const m=state.monthly?.[editorMonth],v=monthlyPay()
+ if(!m)return ''
+ if(!v)return note('行政月結　'+esc(m.status)+'，截至 '+esc(m.through)+'。'+(m.status==='期中試算'?'等全月報表完成後再帶入抽成。':'請核對名冊、班別與單價，回行政月結重新試算。'))
+ return '<div class="month-source"><div class="check-title"><strong>全月試算 · 第 '+esc(m.rev)+' 版</strong>'+btn('重新帶入全月試算','refillMonth()','mini-action')+'</div>'+
+  '<div class="hint">'+(r?'保留原紀錄，重新帶入會替換自訂項目。':'已帶入人次、抽成與倒扣。請核對個人健保與勞保。')+'</div>'+
+  '<div class="hint">'+(v.parking?'門診與醫令 '+dollar(v.gross)+' ＋ 停車補助 '+dollar(v.parking)+' ＝ '+dollar(v.payable)+'（未扣健勞保）':'試算小計（未加停車補助、未扣健保與勞保）'+dollar(v.gross))+'</div></div>'
+}
+function refillMonth(){
+ const v=monthlyPay()
+ if(!v||page!==12||hide||!el('lines'))return
+ if(!window.confirm('重新帶入 '+state.names[id]+' '+date(editorMonth)+' 的全月試算？會替換畫面中的三類人次及項目明細，包括自訂列。停車補助、勞保、其他加減項和備註會保留，尚未儲存草稿。'))return
+ for(const k of ['internal','injury','both'])el(k).value=v[k]
+ el('lines').innerHTML=v.lines.map(entry).join('')
+ currentView.edited=true
+ if(el('duty-checked'))el('duty-checked').checked=false
+ preview()
+}
+function intakeWarning(p){
+ const v=monthlyPay()
+ if(!v)return ''
+ const missing=v.internal!==p.internal||v.injury!==p.injury||v.both!==p.both||v.lines.some(line=>{
+  const match=p.lines.filter(l=>l[0]===line[0])
+  return match.length!==1||match[0][1]!==line[1]||match[0][2]!==line[2]
+ })
+ return missing?'輸入內容與月結試算不同。請重新帶入全月試算。若原報表有誤，請先在行政月結更正。':''
+}
+function editorAssist(){
+ return orderReview_(monthSource(editorMonth),id,editorMonth,state.records.find(r=>r.id===id&&r.ym===editorMonth))
+}
+function editorRule(review){
+ const r=rulesFor(id,editorMonth)[0],assist=editorAssist()
+ return r&&{...r,fixedParking:fixedParking_(state.parkingPlan,id,editorMonth),commission:r.commission||state.commissionDefaults,session:review?.personal?.fee??r.session,order:assist?.rate??r.order}
+}
+function preview(){
+ let out=el('preview')
+ if(!out)return
+ if(el('item-count'))el('item-count').textContent=el('lines').childElementCount+' 項'
+ const review=editorReview(),assist=editorAssist()
+ if(assist?.problem){out.textContent=assist.problem;return}
+ if(review?.problem){out.textContent=review.problem;return}
+ try{
+   const p=payload()
+   const warning=intakeWarning(p)
+   if(warning)throw Error(warning)
+   if(assist&&repeatsOrders_(p.lines))throw Error('協助開單已由月報帶入，請移除重複項目。')
+   const calc=calc_({...p,reason:'試算'},editorRule(review))
+   out.innerHTML=(assist&&!assist.complete?'<div class="hint">期中試算含整月預排開診費，協助開單尚未補齊。</div>':'')+
+    '<div class="estimate">預估實領 <strong>'+dollar(calc.net)+'</strong></div><div class="estimate-parts">'+payBreakdown(calc)+'</div>'+(calc.visits?'<div class="hint">每診平均 '+averageLabel(calc.total,calc.visits)+'</div>':'')
+ }
+ catch(e){out.textContent=e.message}
+}
+function saveDraft(){
+ const p=payload(),review=editorReview(),assist=editorAssist()
+ const warning=intakeWarning(p)
+ if(warning)return notify(warning)
+ if(assist?.problem)return notify(assist.problem)
+ if(assist){
+   if(repeatsOrders_(p.lines))return notify('協助開單已由月報帶入，請移除重複項目。')
+   p.verifiedAssist=JSON.stringify(assist.basis)
+ }
+ if(review?.problem)return notify(review.problem)
+ if(review){
+   if(!el('duty-checked')?.checked)return notify('請先勾選確認本月出診、代診與休診。')
+   p.verifiedDuty=JSON.stringify(review.personal)
+ }
+ try{calc_(p,editorRule(review))}catch(e){return notify(e.message)}
+ send('draft',p,10,id,editorMonth)
+}
+// Use the same eligibility checks for the counters, action buttons and confirmation.
+function releaseState(r,questions){
+ const question=questions.some(q=>!q.reply&&q.id===r.id&&q.ym===r.ym)
+ if(r.published)return {key:'sent',question}
+ if(question)return {key:'blocked',question}
+ const hold=payrollHold(r)
+ if(hold)return {key:'blocked',why:esc(hold)}
+ if(r.duty&&dutyTiming(r.ym))return {key:'blocked',why:'月底核對完實際出診後才能發布。'}
+ return {key:r.issues.length?'blocked':'ready'}
+}
+function publish(d){
+ if(!state?.admin||page!==15||busy)return
+ const r=state.records.find(x=>x.id===d&&x.ym===ym)
+ if(!r||releaseState(r,state.questions).key!=='ready')return notify('這筆薪資目前無法發布，請重新核對。')
+ const {draft,...data}=r
+ const extra={expected:JSON.stringify(data)}
+ if(!demo&&el('mail-'+d)?.checked)extra.to=state.accounts[d]
+ send('publish',extra,15,d)
+}
+function releaseAction(r,info){
+ if(info.question)return jump('先回覆醫師提問',16)
+ if(info.key==='blocked')return info.why?'<div class="release-hold">'+info.why+'</div>':''
+ const to=demo?'':state.accounts[r.id]
+ if(info.key==='sent')return demo?'':to?
+  btn(icon('mail')+'補寄薪資通知',"send('remind',{to:state.accounts['"+r.id+"']},15,'"+r.id+"')",'mail-again'):
+  '<p class="hint">未登記有效 Gmail，無法補寄通知。</p>'
+ const mail=demo?'':to?'<label class="mail-check release-mail"><input type="checkbox" id="mail-'+r.id+'"><span>同時寄通知信<small>'+esc(to)+'</small></span></label>':
+  '<span class="hint">沒有可用 Gmail<br>只發布，不寄信</span>'
+ return '<div class="publish-line">'+mail+btn('發布 '+esc(r.name)+' 薪資',"publish('"+r.id+"')",'btn publish-one')+'</div>'
+}
+function releases(list,open){
+ const rows=list.map(r=>({r,info:releaseState(r,open)}))
+ const count=key=>rows.filter(x=>x.info.key===key).length
+ const labels={all:'全部',ready:'可發布',blocked:'待處理',sent:'已發布'}
+ const filters=groups(Object.entries(labels).map(([k,t])=>[k,t,k==='all'?rows.length:count(k)]),'依發布狀態篩選')
+ const shown=rows.filter(({info})=>listFilter==='all'||listFilter===info.key)
+ const cards=shown.map(({r,info})=>{
+  const badge=info.key==='sent'?chip(r):'<span class="chip '+(info.key==='blocked'?'orange':'ready')+'">'+labels[info.key]+'</span>'
+  return sec(recordLink(r,badge,info.key==='blocked'&&!info.question?'核對明細':'明細')+releaseAction(r,info),'review-card release-card')
+ }).join('')
+ const empty={all:'本月沒有薪資紀錄',ready:'目前沒有可發布的薪資',blocked:'本月沒有待處理項目',sent:'本月尚未發布薪資'}
+ return picker()+filters+(cards||sec(empty[listFilter],'review-empty'))
+}
+function deliveryLog(){
+ const labels={self:'本人申請',invite:'啟動邀請',publish:'薪資通知'},mail=state.mailHistory||[]
+ const rows=mail.map(x=>'<div class="log-line"><strong>'+esc(state.names[x.id]||x.id)+' · '+esc(labels[x.kind]||x.kind)+'</strong><span>'+esc(x.result)+'</span>'+
+  '<small>'+esc(x.at)+(x.month?' · '+date(x.month):'')+(x.by?' · '+esc(x.by):'')+'</small></div>').join('')
+ return '<details class="fold delivery"><summary>近期寄送紀錄 <span>'+mail.length+' 筆</span></summary>'+
+  (rows?'<p class="hint">顯示最近 25 筆。已送出代表寄信服務已受理。</p>'+rows:'<p>尚無寄送紀錄</p>')+'</details>'
+}
+function editorPick(who,label){
+ return '<div class="editor-head"><label>醫師'+who+'</label><label>'+label+'<input aria-label="'+label+'" type="month" value="'+esc(editorMonth)+'" onchange="changePayMonth(this)"></label></div>'
+}
+function step(n,title){
+ return '<h3 class="edit-step"><span>'+n+'</span>'+title+'</h3>'
+}
+function saveRule(){
+ const args={session:num('session'),order:num('order'),insurance:num('insurance')}
+ if(el('acu')){
+  args.commission={acu:num('acu'),tiers:[0,1,2].map(i=>num('tier'+i))}
+  if(!validCommission_(args.commission))return notify('請確認自費針灸單價與各級比例。比例須大於 0 且不超過 100%。')
+ }
+ if(![args.session,args.order,args.insurance].every(n=>Number.isFinite(n)&&n>=0))return notify('請填寫健保與單價，沒有健保請填 0。')
+ send('rule',args,13,selectedDoctor(),editorMonth)
+}
+function rulePage(who,rule,fixed,assist){
+ const history=state.rules.filter(x=>x.id===id).reverse().map(x=>row(date(x.ym),'每診 '+dollar(x.session)+'／開單 '+dollar(x.order)+'／健保 '+dollar(x.insurance)+
+  (x.commission?'<br>自費針灸 '+dollar(x.commission.acu)+'<br>傷科 '+x.commission.tiers.map(n=>esc(n)+'%').join('、'):''))).join('')
+ const profile=rule?.commission||state.commissionDefaults
+ const commission=profile?'<div class="commission-settings">'+h('自費抽成')+
+  field('acu','自費針灸（元／次）',profile.acu)+
+  '<p class="hint">自費傷科依實收費用分級。下列比例會帶入這位醫師的月結試算。</p>'+
+  [1200,1800,2000].map((fee,i)=>field('tier'+i,fee.toLocaleString('zh-TW')+' 元（%）',profile.tiers[i])).join('')+
+  '<p class="hint">修改抽成後，請重算受影響的月結，再核對草稿。已發布薪資會保留。</p></div>':''
+ const parking=fixedParking_(state.parkingPlan,id,editorMonth)
+ const form=field('insurance','個人健保',rule?.insurance)+
+  (parking==null?'':readonly('monthly-parking','每月停車補助',parking)+'<p class="hint">自 '+date(state.parkingPlan.from)+' 起，每月自動帶入一次。</p>')+
+  (fixed?readonly('session','每節開診費',state.duty.fee):field('session','每診費用',rule?.session))+
+  (assist?readonly('order','每次協助開單',assist.rate??''):field('order','每次協助開單',rule?.order))
+ return sec(editorPick(who,'生效月份')+'<p class="hint">只套用到生效月起的新試算，保留原有薪資。</p>','edit-panel')+
+  sec(h('每月費用（元）')+form+((fixed||assist)?'<p class="hint">灰底欄位由班表或月報帶入。</p>':'')+
+  commission+(assist?.problem?note(esc(assist.problem)):btn('儲存新版本','saveRule()')),'edit-panel rule-panel')+
+  btn('薪資輸入','go(12)','btn white')+(history?'<details class="fold"><summary>歷史設定</summary>'+history+'</details>':'')
+}
+function previousPay(r){
+ if(!r)return ''
+ const hint=r.source?note('原始薪資帶入人次和已確認的停車補助、勞保，請核對其他費用。'):''
+ return hint+'<details class="inline-fold old-pay"><summary>原紀錄 <span>實領 '+dollar(r.net)+'</span></summary>'+
+  totals(r)+details(r)+'</details>'
+}
+function sourceSchedule(check){
+ if(!check)return ''
+ if(check.problem)return note(esc(check.problem))+jump('檢視當月班表',20)
+ const v=check.personal
+ return '<details class="inline-fold calendar-fold"><summary>出診月曆 <span>'+v.count+' 節 · '+dollar(v.amount)+'</span></summary>'+dutyCalendar(v,'待核對出診')+'</details>'+
+  (v.cover||v.away||v.off?'<p class="calendar-changes">代診 '+v.cover+' 節 · 被代診 '+v.away+' 節 · 休診 '+v.off+' 節</p>':'')
+}
+function editorCounts(r,intake,check,assist){
+ const input=(key,title)=>field(key,title,r?.[key]??intake?.[key]??0).replace('step="0.01"','inputmode="numeric" min="0" step="1"')
+ const auto=(k,title,value)=>readonly(k,title,value??'').replace('step="0.01"','step="1"').replace('<label>','<label class="auto-filled">')
+ const totals='<div class="count-fields pair'+(check&&assist?' all-auto':check||assist?' one-auto':'')+'">'+(check?auto('visits','開診次數',check.personal?.count):input('visits','開診次數'))+
+   (assist?auto('orders','協助開單',assist.count):input('orders','協助開單'))+'</div>'
+ return totals+'<div class="count-fields">'+input('internal','純內科')+input('injury','針傷科')+input('both','內針科')+'</div>'
+}
+function draftForm(who,r,rule,check,assist){
+ const adj=r?.items.find(x=>x[0]==='其他加減項')?.[2]||0
+ const intake=r?null:monthlyPay()
+ const parking=fixedParking_(state.parkingPlan,id,editorMonth)
+ const parkingField=parking==null?field('parking','停車補助（元）',r?.parking??0):readonly('parking','停車補助（元）',parking)
+ const parkingHint=parking==null?'兩欄都填正數，僅計入本月。沒有請填 0。':'每月固定停車補助已自動帶入，重開或重新匯入只計一次。勞保扣款請填正數，沒有請填 0。'
+ const lines=r&&!r.source?r.items.slice(2).filter(x=>x[0]!=='其他加減項'&&!(r.parking&&x[0]==='停車補助')).map(x=>[x[0],x[1],x[3]]):(intake?.lines||[])
+ const rateHint=rule?'個人健保 '+dollar(rule.insurance):'請先設定個人健保與單價'
+ const start=sec(step(1,'醫師與月份')+editorPick(who,'薪資月份')+
+  '<div class="rate-link"><span>'+rateHint+'</span>'+btn('醫師薪資參數'+icon('right'),'go(13)','mini-action')+'</div>'+
+  (rule&&!assist&&!check?'<div class="hint">每診 '+dollar(rule.session)+' · 每次開單 '+dollar(rule.order)+'</div>':'')+
+  previousPay(r),'edit-panel')
+ const schedule=sourceSchedule(check)
+ const verify=check?.personal&&!check.problem?'<label class="mail-check duty-verify"><input type="checkbox" id="duty-checked">我已核對本月出診、代診與休診</label>':''
+ const counts=sec(step(2,'核對出診與人次')+monthlyCard(r)+
+  (check?.personal?dutyTiming(editorMonth):'')+schedule+orderCard(assist,true)+editorCounts(r,intake,check,assist)+verify,'edit-panel')
+ const items='<details class="inline-fold line-items" id="item-list"'+(lines.length>0&&lines.length<=2&&!intake?' open':'')+'>'+
+  '<summary>計薪項目 <span id="item-count">'+lines.length+' 項</span></summary>'+
+  '<p class="hint">填寫項目、數量和單價。扣款請填負單價。</p><div id="lines">'+lines.map(entry).join('')+'</div></details>'
+ const finish=sec(step(3,'調整金額與儲存')+items+btn(icon('cover')+'新增項目','addPayItem()','add-item')+
+  '<div class="monthly-extras">'+parkingField+field('labor','勞保扣款（元）',r?.labor??0)+'</div>'+
+  '<p class="hint">'+parkingHint+'</p>'+
+  field('adjust','其他加減項',adj)+'<p class="hint">其他補貼填正數，扣款填負數。請勿重複填入停車補助、健保或勞保。</p>'+
+  '<div id="preview" role="status" aria-live="polite"></div>'+
+  '<label class="reason-label">核對依據或修訂原因（必填）<textarea id="reason" placeholder="例如：已核對本月班表與門診月報" maxlength="300"></textarea></label>'+
+  (assist?.problem?note('請先核對協助開單，完成後才能儲存草稿。'):check?.problem?note('請先核對班表，完成後才能儲存草稿。'):!rule?note('請回到第 1 步設定個人健保與單價。'):
+    btn('儲存草稿','saveDraft()')+'<p class="hint center-hint">草稿只有管理者看得到，不會發布或寄信。</p>'),'edit-panel')
+ return start+'<div class="edit-body" oninput="preview()">'+counts+finish+'</div>'
+}
+function addPayItem(){
+ if(!state?.admin||page!==12||hide||!el('lines'))return
+ currentView.edited=true
+ el('item-list').open=true
+ el('lines').insertAdjacentHTML('beforeend',entry())
+ preview()
+ el('lines').lastElementChild?.querySelector('input')?.focus()
+}
+function removePayItem(button){
+ if(!state?.admin||page!==12||hide||!el('lines')?.contains(button))return
+ currentView.edited=true
+ button.closest('.entry')?.remove()
+ preview()
+}
+function adminPage(n,list,open){
+ const docs=Object.entries(state.names),who=select(docs,id,'switchDoctor(this.value)')
+ const jumpDoc=doctorRow
+ if(n===20)return rosterPreview(docs)
+ if(n===10){
+  const pay=sec(payTotal('本月實領合計',tally(list,'net'))+list.length+' 位醫師　'+tally(list,'visits')+' 診　'+tally(list,'total')+' 人次','green')
+  const pending=btn('待核對 '+list.filter(r=>r.issues.length).length+' 筆','pendingReview()','row')
+  const actions=sec('<div class="quick-links">'+pending+jump('發布管理',15)+jump('薪資提問 '+open.length+' 則',16)+rosterLink()+'</div>'+(!live&&state.netMonth?.ym===ym?netShortcut():''),'link-panel')
+  const people=sec('<div class="list-title">'+h('各醫師實領')+'<small>含未發布</small></div>'+(list.map(jumpDoc).join('')||'<p class="hint">本月沒有薪資紀錄</p>'),'people')
+  const f=state.monthly?.[ym]
+  if(live&&f)return picker()+live.panel(f,list,pay,people,actions)
+  return picker()+pay+actions+people+intakeSummary()+(ym?btn('建立下月薪資',"editorMonth=new Date(Date.UTC(+ym.slice(0,4),+ym.slice(5),1)).toISOString().slice(0,7);go(12)"):btn('薪資輸入','go(12)'))
+ }
+ if(n===12||n===13){
+  if(hide)return note('編輯薪資前請先顯示金額。')
+  editorMonth=editorMonth||ym
+  const r=state.records.find(x=>x.id===id&&x.ym===editorMonth),check=editorReview(),rule=editorRule(check),assist=editorAssist()
+  const fixed=state.duty&&(!state.duty.start||editorMonth>=state.duty.start.slice(0,7))
+  return n===13?rulePage(who,rule,fixed,assist):draftForm(who,r,rule,check,assist)
+ }
+ if([14,15].includes(n)&&state.monthly?.[ym]&&!list.length){
+  const f=state.monthly[ym]
+  return picker()+sec(h('本月只有試算')+'<p>試算金額不會發布。'+(f.pay?'請核對全月試算並儲存薪資草稿。':'全月資料核對完成後，再建立薪資草稿。')+'</p>'+
+   (f.pay&&!hide?btn('核對全月試算','openFullMonth()'):'')+jump('回總覽看試算',10),'live-empty')
+ }
+ if(n===14)return reviewList(list,open)
+ if(n===15)return releases(list,open)
+ if(n===17&&!demo)return manageAccounts(docs)
+ if(n===17)return sec(h('管理者')+esc(state.user)+jump('醫師薪資參數',13)+jump('發布管理',15)+jump('薪資提問',16)+jump('異動紀錄',18)+(state.sheet?'<a href="'+state.sheet+'" target="_blank" rel="noopener">開啟月薪資料 ↗</a>':''))+note('僅登記本人診所帳號。儲存後可查閱該醫師歷次已發布薪資。清空並儲存即可停用。')+docs.map(([d,name])=>sec(h(esc(name)+'　'+d)+field('email'+d,'登入帳號',state.accounts[d]||'','email')+btn('儲存帳號',"send('account',{email:val('email"+d+"')},17,'"+d+"')"))).join('')
+ if(n===18){
+  const entries=state.log.filter(x=>mode==='all'||x.id===mode).reverse()
+  const filter='<label class="switcher">查看醫師'+select([['all','所有醫師'],...docs],mode,'mode=this.value;go(18)')+'</label>'
+  const history=entries.map(x=>'<details class="log-entry"><summary><span>'+esc(verbs[x.op]||x.op)+' · '+esc(state.names[x.id])+'</span><small>'+date(x.ym)+'</small></summary>'+
+   '<div class="hint">第 '+esc(x.rev)+' 版 · '+esc(x.at)+'</div><div class="hint">'+esc(x.by)+'</div>'+(Number.isFinite(x.net)?row('實領薪資',dollar(x.net)):'')+'</details>').join('')
+  return filter+sec(history||'尚無符合的異動紀錄','history')
+ }
+}
+go(1)
+
+
+
+
+if(!demo)startAuth()

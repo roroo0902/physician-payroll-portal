@@ -165,6 +165,22 @@ function fixedParking_(plan,id,ym){
   return plan&&typeof ym==='string'&&/^20\d\d-(0[1-9]|1[0-2])$/.test(ym)&&ym>=plan.from&&
     plan.ids.includes(id)?plan.amount:null
 }
+// Estimates are independent of published payroll. Null means an amount has
+// not been checked. In particular a missing premium is never a zero premium.
+function partMoney_(v){
+  return Number.isFinite(v)&&v>=0&&v<=1e8&&Math.round(v*100)/100===v
+}
+function netPartsValid_(parts){
+  const keys=['parking','insurance','labor','bonus','deduction']
+  return !!parts&&typeof parts==='object'&&!Array.isArray(parts)&&Object.keys(parts).length===keys.length&&
+    keys.every(k=>Object.hasOwn(parts,k)&&(parts[k]===null||partMoney_(parts[k])))
+}
+function netPreview_(base,parts){
+  if(!partMoney_(base)||!netPartsValid_(parts)||Object.values(parts).some(v=>v===null))return null
+  const cents=v=>Math.round(v*100)
+  return (cents(base)+cents(parts.parking)+cents(parts.bonus)-cents(parts.deduction)-
+          cents(parts.insurance)-cents(parts.labor))/100
+}
 function parkingLabel_(value){
   const text=String(value||'').normalize('NFKC').replace(/[\s\p{Cf}\p{P}\p{S}\uFE00-\uFE0F]/gu,'')
   return /停車|車位(?:費|租金|補助|補貼|津貼)/.test(text)
@@ -399,7 +415,7 @@ const livePayroll=(()=>{
   const trial='<div id="live-summary" aria-live="polite">'+(saved?.key===stamp(f)?show(saved):sec('正在讀取 '+esc(date(ym))+' 的試算…','live-loading'))+'</div>'
   const upload='<a class="row" href="../month-end/" target="_blank" rel="noopener noreferrer">行政月結　上傳報表 ↗</a>'
   const review=f.pay&&!hide?btn('核對全月試算','openFullMonth()','btn white'):''
-  const tasks=sec(upload+review,'link-panel')
+  const tasks=sec((state.netMonth?.ym===f.ym?netShortcut():'')+upload+review,'link-panel')
   const records=pay+people
   const fold=(title,body)=>'<details class="live-fold"><summary>'+title+'</summary>'+body+'</details>'
   const published=f.pay&&list.length===Object.keys(f.pay).length&&list.every(r=>r.published&&f.pay[r.id])
@@ -419,7 +435,7 @@ const livePayroll=(()=>{
   const list=v.rows.map(a=>'<details class="live-doctor"><summary><span>'+esc(a.name)+'</span><b>'+dollar(a.payable??a.gross)+'</b>'+icon('right')+'</summary>'+
    '<div class="live-split"><p>'+a.sessions+' 診　實看 '+count(a.real)+' 人次　開單 '+count(a.assists)+' 人次</p>'+(a.sessions?row('每診平均',averageLabel(a.real,a.sessions)):'')+
    row('開診費',dollar(a.sessionPay))+row('協助開單',dollar(a.assistPay))+row('基本看診抽成',dollar(a.basic))+row('醫令加成',dollar(a.gain))+row('倒扣',dollar(a.loss))+
-   (a.parking?row('每月停車補助',dollar(a.parking)):'')+'</div></details>').join('')
+   (a.parking?row('每月停車補助',dollar(a.parking)):'')+adminNetRow(a.id,v.rev)+'</div></details>').join('')
   return hero+warning+sec('<div class="list-title">'+h('各醫師試算')+'<small>點姓名看明細</small></div>'+list,'people live-list')
  }
  function denied(e){
@@ -442,8 +458,8 @@ const livePayroll=(()=>{
    }
    if(!stillHere())return
    // Retain only the fields displayed by this view, never the full report.
-   const rows=r.rows.map(({name,gross,parking,payable,sessions,real,assists,sessionPay,assistPay,basic,gain,loss})=>
-    ({name,gross,parking,payable,sessions,real,assists,sessionPay,assistPay,basic,gain,loss}))
+   const rows=r.rows.map(({id,name,gross,parking,payable,sessions,real,assists,sessionPay,assistPay,basic,gain,loss})=>
+    ({id,name,gross,parking,payable,sessions,real,assists,sessionPay,assistPay,basic,gain,loss}))
    saved={key,rows,total:r.total,through:r.through,rev:m.rev,status:r.warnings.length?'待核對':f.status}
    el('live-summary').innerHTML=show(saved)
   }catch(e){
@@ -462,10 +478,11 @@ const livePayroll=(()=>{
    if(before!==state||ticket!==epoch)return
    if(!fresh?.admin||fresh.user!==before.user){logout();notify('帳號或權限已變更，請重新登入。');return}
    if(!active()){dirty=true;return}
-   if(!fresh.monthly||JSON.stringify(fresh.monthly)===JSON.stringify(before.monthly))return
+   if(!fresh.monthly||JSON.stringify(fresh.monthly)===JSON.stringify(before.monthly)&&JSON.stringify(fresh.netMonth)===JSON.stringify(before.netMonth))return
    const latest=newestMonth(before)
    // Do not overwrite edits or advance the book's write version in the background.
    before.monthly=fresh.monthly
+   before.netMonth=fresh.netMonth
    if(!ym||ym===latest||!months(before).includes(ym)&&!before.records.some(r=>r.ym===ym)){
     const next=newestMonth(before)
     if(editorMonth===ym)editorMonth=next
@@ -663,20 +680,172 @@ function trialAmount(t,label){
  const parts=t.parking?'門診與醫令 '+dollar(t.gross)+' ＋ 停車補助 '+dollar(t.parking)+'<br>':''
  return payTotal(label,t.payable??t.gross)+'<p>'+parts+'未扣健保、勞保及其他個人款項</p>'
 }
+// The calculator reuses the same cent arithmetic as the server. A doctor's
+// private inputs live only in this dialog, never in a request or storage.
+const netFields=[['parking','停車補助',1],['insurance','個人健保',-1],['labor','個人勞保',-1],['bonus','其他加給',1],['deduction','其他扣款',-1]]
+function personalValues(t){
+ const {insurance,labor,bonus,deduction}=t.estimate
+ return {parking:t.parking,insurance,labor,bonus,deduction}
+}
+function knownAmount(t){
+ const p=personalValues(t)
+ return netFields.reduce((sum,[k,,sign])=>partMoney_(p[k])?sum+sign*Math.round(p[k]*100):sum,Math.round(t.gross*100))/100
+}
+function signedPart(v,sign){
+ return v===null?'<span class="net-missing">待補</span>':(hide||v===0?'':sign>0?'＋ ':'− ')+dollar(v)
+}
+function personalAmounts(t,ready){
+ const p=personalValues(t)
+ const rows=row('門診與醫令',dollar(t.gross))+netFields.map(([k,title,sign])=>row(title,signedPart(p[k],sign))).join('')
+ const pending=!ready&&!hide?'<p class="net-note">待補項目尚未列入。你可以先試填，金額只在這個畫面顯示。</p>'+btn('自行試算實領','openNet()','btn white'):''
+ return sec('<div class="net-title">'+h('本月加扣明細')+'<small>單位：元</small></div>'+rows+pending,'net-detail')
+}
+function netShortcut(){
+ if(!state.admin||hide||!state.netMonth)return ''
+ const open=Object.values(state.netMonth.byId).filter(v=>!v.closed)
+ const missing=open.filter(v=>!v.parts||Object.values(v.parts).includes(null)).length
+ const label=!open.length?'已發布':missing?'待補 '+missing+' 位':'已填妥'
+ return btn('<span>'+icon('cover')+'本月加扣款</span><small aria-hidden="true">'+label+'</small>'+icon('right'),'openNet()','row net-launch')
+}
+function adminNetRow(d,rev){
+ const data=state?.netMonth,v=data?.byId?.[d]
+ if(!state?.admin||!v||ym!==data.ym||data.rev!==rev||v.closed)return ''
+ return row('預估實領',v.invalid?'待核對':v.net===null?'加扣款待補':dollar(v.net))
+}
+function openNet(){
+ const owner=state,manager=owner?.admin
+ if(!owner||busy||hide||root.querySelector('dialog[open]'))return
+ const month=manager?owner.netMonth:null,t=manager?null:personalTrial(owner)
+ if(manager?!month||![10,17].includes(page):page!==2||!t?.estimate||t.estimate.net!==null)return
+ const people=manager?Object.keys(month.byId).map(d=>{
+  const v=month.byId[d],status=v.closed?'已發布':!v.parts?'待核對':Object.values(v.parts).includes(null)?'待補':'已填妥'
+  return [d,owner.names[d]+' · '+status]
+ }):[[t.id,owner.names[t.id]]]
+ if(!people.length)return
+ let person=people.some(pair=>pair[0]===id)?id:people[0][0]
+ const label=date(manager?month.ym:t.ym)
+ const box=document.createElement('dialog')
+ box.className='net-box';box.setAttribute('aria-labelledby','net-title')
+ box.innerHTML='<div class="net-top"><div><small>'+label+'</small><h2 id="net-title">'+(manager?'本月加扣款':'自行試算實領')+'</h2></div>'+
+  '<button type="button" class="net-cross" aria-label="關閉視窗">×</button></div>'+
+  (manager?'<label class="net-switch">醫師<select id="net-doctor">'+options(people,person)+'</select></label>':'')+
+  '<div class="net-body"></div>'
+ root.appendChild(box)
+ const area=box.querySelector('.net-body'),picker=box.querySelector('select')
+ let changed=false
+ const current=()=>box.isConnected&&state===owner&&!busy&&!hide
+ const discard=()=>!changed||!manager||window.confirm('放棄還沒儲存的加扣款？')
+ const close=()=>{if(box.open)box.close();box.remove()}
+ const cancel=()=>{if(discard())close()}
+ box.oncancel=e=>{e.preventDefault();cancel()}
+ box.querySelector('.net-cross').onclick=cancel
+ if(picker)picker.onchange=()=>{
+  if(!current()||!discard()){picker.value=person;return}
+  if(!people.some(pair=>pair[0]===picker.value)){picker.value=person;return}
+  person=picker.value;changed=false;render()
+ }
+ function render(){
+  const d=person,s=manager?month.byId[d]:{parts:personalValues(t),gross:t.gross}
+  if(!s?.parts){area.innerHTML=note(s?.closed?'本月已發布，請查看正式薪資單。':'請先核對這位醫師的資料。');return}
+  const {parts,reference:ref,draft}=s
+  const locked=k=>manager?(k==='parking'&&s.lockedParking||k==='insurance'&&s.lockedHealth):parts[k]!==null
+  const hint=manager?'以正數填寫，沒有請填 0，未確認請留白。':'僅補入待確認的金額。沒有請填 0，關閉後會清除，不會傳送給診所。'
+  const fields=netFields.map(([k,title,sign])=>{
+   const fixed=locked(k)
+   return '<label><span><i class="'+(sign>0?'addition':'minus')+'">'+(sign>0?'＋':'−')+'</i>'+title+
+    (fixed?'<small>'+(manager?k==='parking'?'固定':'參數':'已登記')+'</small>':'')+'</span>'+
+    '<input id="net-'+k+'" aria-label="'+title+'" type="number" inputmode="decimal" step="0.01" min="0" max="100000000" autocomplete="off" placeholder="待補"'+
+    (fixed?' readonly aria-readonly="true"':'')+' value="'+esc(parts[k]??'')+'"></label>'
+  }).join('')
+  const reference=ref?'<div class="net-reference"><div><b>上月參考</b> · '+date(ref.ym)+'</div>'+
+   '<span>健保 '+(ref.insurance===null?'未填':dollar(ref.insurance))+'　勞保 '+(ref.labor===null?'未填':dollar(ref.labor))+'</span>'+
+   (ref.review?'<p>上月原表有註記，請先核對來源，再自行填入本月金額。</p>':
+    ['insurance','labor'].some(k=>!locked(k)&&ref[k]!==null)?'<button class="net-use" type="button">帶入未填保費</button>':'')+'</div>':''
+  const through=manager?month.through:t.through
+  area.innerHTML='<p class="net-note">'+hint+'</p><div class="net-fields">'+fields+'</div>'+
+    '<div class="net-tools"><button type="button" class="net-zeros">無其他加扣款</button>'+
+    (draft?'<button type="button" class="net-draft">參考草稿加扣款</button>':'')+'</div>'+reference+
+    (manager&&s.lockedHealth?'<p class="net-note">健保取自生效中的「醫師薪資參數」。如需變更，請至參數頁修改。</p>':'')+
+    '<div class="net-preview"><div><span>門診與醫令'+(through?' · '+Number(through.slice(5,7))+'/'+Number(through.slice(8)):'')+'</span><b>'+(s.gross===null?'待上傳':dollar(s.gross))+'</b></div>'+
+    '<div><span>'+(manager?'預估實領':'自行試算結果')+'</span><strong id="net-result" role="status"></strong></div></div>'+
+    '<p class="net-note" id="net-status" aria-live="polite"></p>'+
+    (manager?'<div class="net-actions"><button type="button" class="btn white net-back">取消</button><button type="button" class="btn net-save">儲存本月試算</button></div>':
+      '<button type="button" class="btn net-back">關閉試算</button>')
+  const field=k=>box.querySelector('#net-'+k)
+  const back=area.querySelector('.net-back'),save=area.querySelector('.net-save')
+  const result=area.querySelector('#net-result'),status=area.querySelector('#net-status')
+  const fieldsArea=area.querySelector('.net-fields')
+  const enabled=netFields.map(x=>x[0]).filter(k=>!locked(k))
+  const read=()=>Object.fromEntries(netFields.map(([k])=>{
+   const input=field(k)
+   return [k,locked(k)?parts[k]:!input.validity.valid?NaN:input.value===''?null:input.valueAsNumber]
+  }))
+  const recalc=()=>{
+    const p=read(),valid=netPartsValid_(p)
+    const total=valid?netPreview_(s.gross,p):null
+    result.textContent=total!==null?dollar(total):!valid?'請核對':s.gross===null?'待上傳':'待補'
+    status.textContent=!valid?'請輸入 0 至 1 億元的金額，最多兩位小數。':
+     manager?'儲存後只更新本人試算，不會發布或寄信。':total===null?'填完待補欄位就能看到結果。':'依本次填入的數值計算，實領以正式薪資單為準。'
+    changed=enabled.some(k=>parts[k]!==p[k])
+    if(save)save.disabled=!valid||!changed
+  }
+  const set=(k,v)=>{if(enabled.includes(k)&&v!==null)field(k).value=String(v)}
+  fieldsArea.oninput=recalc
+  const apply=area.querySelector('.net-use')
+  if(apply)apply.onclick=()=>{for(const k of ['insurance','labor'])if(!field(k).value)set(k,ref[k]);recalc()}
+  area.querySelector('.net-zeros').onclick=()=>{set('bonus',0);set('deduction',0);recalc()}
+  if(!enabled.some(k=>k==='bonus'||k==='deduction'))area.querySelector('.net-zeros').hidden=true
+  if(draft)area.querySelector('.net-draft').onclick=()=>{
+    if(!window.confirm('以本月草稿的保費、停車補助與「其他加減項」取代可編輯欄位？自訂明細和備註不會帶入。'))return
+    for(const k of ['insurance','labor','parking'])set(k,draft[k])
+    set('bonus',Math.max(0,draft.adjust));set('deduction',Math.max(0,-draft.adjust));recalc()
+  }
+  back.onclick=cancel
+  if(save){
+   let confirmed=null
+   function confirm(value){
+    confirmed=value
+    picker.disabled=!!value
+    for(const k of enabled)field(k).readOnly=!!value
+    for(const node of area.querySelectorAll('.net-tools,.net-use'))node.hidden=!!value
+    back.textContent=value?'返回修改':'取消'
+    save.textContent=value?'確認儲存':'儲存本月試算'
+    if(value)status.textContent=owner.names[d]+' · '+label+'。確認後本人可見已填金額，空白項目保留待補。'
+    else recalc()
+   }
+   back.onclick=()=>confirmed?confirm(null):cancel()
+   save.onclick=()=>{
+    if(!current()||!changed||picker.value!==d||owner.netMonth!==month)return
+    const p=read()
+    if(!netPartsValid_(p))return recalc()
+    if(!confirmed)return confirm(p)
+    if(JSON.stringify(confirmed)!==JSON.stringify(p))return confirm(null)
+    close()
+    call({op:'estimate',id:d,ym:month.ym,version:owner.version,parts:p},page)
+   }
+  }
+  recalc()
+ }
+ render()
+ box.showModal()
+}
 function trialPage(t,n){
  const cutoff=Number(t.through.slice(5,7))+' 月 '+Number(t.through.slice(-2))+' 日'
  const tag='<div class="live-stamp"><span class="trial-type">'+esc(t.status)+'</span><span>截至 '+cutoff+'</span></div>'
  const metrics=[['開診',t.sessions,'診'],['實看',t.real,'人次'],['協助開單',t.assists,'人次']]
  const counts='<div class="live-counts">'+metrics.map(([k,v,u])=>'<span>'+k+'<b>'+v.toLocaleString('zh-TW')+' <small>'+u+'</small></b></span>').join('')+'</div>'
- const money=n===2?trialAmount(t,'本月薪資試算'):''
+ const ready=Number.isFinite(t.estimate?.net)
+ const money=n!==2?'':!t.estimate?trialAmount(t,'本月薪資試算'):
+   payTotal(ready?'本月預估實領':'本月薪資試算',ready?t.estimate.net:knownAmount(t))+
+   '<p>'+(ready?'已計入本月補助、保費與個人加扣款':'已知項目小計 · 預估實領待補')+'</p>'
  const hero=sec(tag+money+counts,'green live-total my-trial')
  const avg=t.sessions?row('每診平均',averageLabel(t.real,t.sessions)):''
  if(n===4)return picker()+hero+distribution(t,t.real,avg)+jump('查看本月試算',2)
  const split=[['開診費',t.sessionPay],['協助開單',t.assistPay],['基本看診抽成',t.basic],['醫令加成',t.gain],['倒扣',t.loss]]
- if(t.parking)split.push(['每月停車補助',t.parking])
+ if(!t.estimate&&t.parking)split.push(['每月停車補助',t.parking])
  const breakdown='<details class="live-fold trial-breakdown"><summary>試算明細</summary>'+
   split.map(([label,amount])=>row(label,dollar(amount))).join('')+avg+'</details>'
- return picker()+hero+breakdown+'<p class="trial-guide">診所更新報表後，試算會自動更新。實領金額以正式薪資單為準。</p>'
+ return picker()+hero+(t.estimate?personalAmounts(t,ready):'')+breakdown+'<p class="trial-guide">依截止日累計，整月加扣款只計一次。診所更新後會自動重算，實領以正式薪資單為準。</p>'
 }
 function welcomeDoctor(){
  return sec('<div class="welcome-art">'+pic(5,false)+'</div><div class="identity">'+icon('check')+'已驗證本人 Gmail</div>'+
@@ -702,14 +871,14 @@ function manageAccounts(docs){
  }).join('')
  const ownerLinks=state.sheet?'<a href="'+esc(state.sheet)+'" target="_blank" rel="noopener">開啟月薪資料 ↗</a>':''
  const shortcuts=sec(h('管理工具')+'<div class="quick-links">'+jump('發布管理',15)+jump('薪資提問',16)+jump('醫師薪資參數',13)+jump('異動紀錄',18)+rosterLink()+ownerLinks+'</div>','admin-tools')
- return head+filter+sec((accounts||'<p>沒有符合的帳號</p>')+'<p class="hint">'+tip+'</p>','account-list')+
+ return (state.netMonth&&!hide?sec(netShortcut(),'net-shortcut'):'')+head+filter+sec((accounts||'<p>沒有符合的帳號</p>')+'<p class="hint">'+tip+'</p>','account-list')+
   deliveryLog()+shortcuts+'<div class="current-account">管理者 · '+esc(state.user)+'</div>'
 }
 
 const el=id=>document.getElementById(id),root=el('root')
 let state=null,page=1,id='',ym='',busy=false,hide=false,editorMonth='',mode='all'
 const titles=['','登入','我的薪資','薪資計算明細','門診分析','年度統計','個人設定','薪資單預覽','確認薪資','提出疑問','全體薪資總覽','醫師薪資紀錄','薪資輸入','健保與單價','薪資核對','發布管理','薪資提問','帳號管理','異動紀錄','出診月曆','班表與開診費']
-const verbs={invite:'寄送啟動邀請',remind:'補寄薪資通知',account:'帳號設定',rule:'更新參數',draft:'儲存草稿',publish:'發布薪資',ask:'提出疑問',reply:'回覆提問',confirm:'確認薪資'}
+const verbs={invite:'寄送啟動邀請',remind:'補寄薪資通知',account:'帳號設定',rule:'更新參數',estimate:'本月加扣款',draft:'儲存草稿',publish:'發布薪資',ask:'提出疑問',reply:'回覆提問',confirm:'確認薪資'}
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
 const dollar=n=>hide?'••••':Number.isFinite(n)?'$'+n.toLocaleString('zh-TW',{maximumFractionDigits:2}):'—'
 const date=v=>v?(+v.slice(0,4)-1911)+' 年 '+Number(v.slice(5))+' 月':'尚無月份'
@@ -734,7 +903,12 @@ function personalTrial(data){
  if(!t||data.admin!==false||!Object.hasOwn(data.names,t.id)||Object.keys(data.names).length!==1||
     !/^20\d\d-(0[1-9]|1[0-2])$/.test(t.ym)||typeof t.through!=='string'||!t.through.startsWith(t.ym+'-')||
     data.records.some(r=>r.ym===t.ym&&r.published))return null
- if(('parking' in t||'payable' in t)&&(!Number.isFinite(t.parking)||t.parking<0||
+ if(t.estimate){
+  const {insurance,labor,bonus,deduction,net}=t.estimate
+  const parts={parking:t.parking,insurance,labor,bonus,deduction}
+  if(!netPartsValid_(parts)||!partMoney_(t.gross)||netPreview_(t.gross,parts)!==net||
+     (t.parking===null?null:Math.round((t.gross+t.parking)*100)/100)!==t.payable)return null
+ }else if(('parking' in t||'payable' in t)&&(!Number.isFinite(t.parking)||t.parking<0||
      !Number.isFinite(t.payable)||Math.round((t.gross+t.parking)*100)/100!==t.payable))return null
  return t
 }
@@ -771,12 +945,21 @@ async function call(cmd=null,target=page,role){
   edits=new WeakMap()
   state=data
   if(cmd?.op==='draft')ym=cmd.ym
+  if(cmd?.op==='estimate'&&state.netMonth?.ym===cmd.ym&&state.netMonth.byId[cmd.id])id=cmd.id
   if(!state.names[id])id=Object.keys(state.names)[0]
   if(!ym)ym=lastMonth(data)
   live?.clear()
   doctorUpdates.clear()
   go(target)
-  if(cmd)notify((data.mailResult?((cmd.op==='publish'?'薪資已發布，':'')+data.mailResult):verbs[cmd.op]+'已完成'))
+  if(cmd?.op==='estimate'){
+   const current=state.netMonth?.ym===cmd.ym&&state.netMonth.byId[cmd.id]?.parts
+   if(!current||Object.keys(cmd.parts).some(k=>current[k]!==cmd.parts[k])){
+    notify('儲存結果待確認，請重新整理後核對本月加扣款。')
+   }else{
+    notify('本月加扣款已更新 · '+state.names[cmd.id]+'。未發布或寄信。')
+    try{const ch=new BroadcastChannel('physician-payroll-month-refresh');ch.postMessage('refresh');ch.close()}catch{}
+   }
+  }else if(cmd)notify((data.mailResult?((cmd.op==='publish'?'薪資已發布，':'')+data.mailResult):verbs[cmd.op]+'已完成'))
  }catch(e){
   if(ticket!==epoch)return
   const message=String(e.message||e).replace(/^Error: /,'')
@@ -795,7 +978,7 @@ const doctorUpdates=(()=>{
   channel?.close();channel=null
  }
  async function sync(){
-  if(!active()||document.hidden||busy||pending||root.querySelector('dialog[open]'))return
+  if(!active()||document.hidden||busy||pending||root.querySelector('dialog[open]:not(.net-box)'))return
   const previous=state,ticket=epoch,job=pending={}
   const valid=()=>job===pending&&previous===state&&ticket===epoch
   lastCheck=Date.now();dirty=false
@@ -1383,7 +1566,7 @@ function adminPage(n,list,open){
  if(n===10){
   const pay=sec(payTotal('本月實領合計',tally(list,'net'))+list.length+' 位醫師　'+tally(list,'visits')+' 診　'+tally(list,'total')+' 人次','green')
   const pending=btn('待核對 '+list.filter(r=>r.issues.length).length+' 筆','pendingReview()','row')
-  const actions=sec('<div class="quick-links">'+pending+jump('發布管理',15)+jump('薪資提問 '+open.length+' 則',16)+rosterLink()+'</div>','link-panel')
+  const actions=sec('<div class="quick-links">'+pending+jump('發布管理',15)+jump('薪資提問 '+open.length+' 則',16)+rosterLink()+'</div>'+(!live&&state.netMonth?.ym===ym?netShortcut():''),'link-panel')
   const people=sec('<div class="list-title">'+h('各醫師實領')+'<small>含未發布</small></div>'+(list.map(jumpDoc).join('')||'<p class="hint">本月沒有薪資紀錄</p>'),'people')
   const f=state.monthly?.[ym]
   if(live&&f)return picker()+live.panel(f,list,pay,people,actions)
@@ -1433,6 +1616,7 @@ function clickUI(name,b){
  if((m=/^send\('reply',\{text:val\('q(\d+)'\),qid:(\d+)\},16,'(D\d+)','(20\d\d-\d\d)'\)$/.exec(name))&&m[1]===m[2])return send('reply',{text:val('q'+m[1]),qid:+m[1]},16,m[3],m[4])
  switch(name){
  case 'backPage()':return backPage()
+ case 'openNet()':return openNet()
  case 'filterReview()':return filterReview()
  case 'pendingReview()':return pendingReview()
  case 'openRoster()':return openRoster()
