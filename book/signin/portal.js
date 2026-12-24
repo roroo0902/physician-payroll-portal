@@ -507,6 +507,15 @@ const livePayroll=(()=>{
   if(saved?.key===key||pending?.key===key&&pending.owner===owner)return
   const job=pending={key,owner},stillHere=()=>pending===job&&state===owner&&active()&&ym===f.ym&&el('live-summary')
   try{
+   if(f.partial){
+    const v=await transport({op:'monthClose',step:'readPartial',ym:f.ym,summary:true})
+    if(!stillHere())return
+    if(!v?.partial||v.ym!==f.ym||v.rev!==f.rev||v.through!==f.through||!v.rows?.length||
+       v.rows.some(r=>state.names[r.id]!==r.name))throw Error()
+    saved={...v,key}
+    el('live-summary').innerHTML=show(saved)
+    return
+   }
    const data=await transport({op:'monthClose',step:'history',ym:f.ym})
    if(job!==pending||owner!==state)return
    const r=checkedTrial(data,f.ym,state.names),m=r.latest
@@ -611,11 +620,12 @@ const glyphs={
 function icon(key){
  return '<svg class="symbol" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+glyphs[key]+'</svg>'
 }
-function payTotal(title,amount,art=7,showArt=false){
- const long=!hide&&dollar(amount).length>10
+function payTotal(title,amount,art=7,showArt=false,missing='—'){
+ const value=!hide&&amount===null?missing:dollar(amount)
+ const long=!hide&&value.length>10
  const toggle='<button type="button" class="mask-pay" aria-label="'+(hide?'顯示':'隱藏')+'本頁金額" data-click="toggleMask()">'+icon(hide?'hidden':'eye')+'</button>'
  return '<div class="pay-label">'+title+toggle+'</div>'+(long&&!showArt?'':pic(art))+
-   '<div class="num'+(long?' long':'')+'">'+dollar(amount)+'</div>'
+   '<div class="num'+(long?' long':'')+'">'+value+'</div>'
 }
 function toggleMask(){
  hide=!hide
@@ -1087,8 +1097,72 @@ function verifiedAdminParts(v,a){
     entry.invalid||entry.closed||!netPartsValid_(entry.parts)||entry.net!==netPreview_(a.gross,entry.parts))return null
  return entry
 }
+// Interim amounts are deliberately nullable. A paid zero is different from
+// an item for which no report has been supplied.
+function validPending(r){
+ const cents=v=>Math.round(v*100)
+ const money=v=>v===null||Number.isFinite(v)&&Math.abs(v)<=1e8&&v===cents(v)/100
+ const sum=a=>a.some(Number.isFinite)?a.filter(Number.isFinite).reduce((s,v)=>s+cents(v),0)/100:null
+ const dateOk=x=>typeof x==='string'&&x.startsWith(r.ym+'-')&&/^20\d\d-\d\d-\d\d$/.test(x)
+ if(!r?.partial||!dateOk(r.through)||!Array.isArray(r.cards)||r.cards.length!==3||
+   !r.cards.every(c=>c&&money(c.amount)&&(!c.through||dateOk(c.through)))||
+   ![r.sessionPay,r.assistPay,r.basic,r.loss,r.gain,r.parking,r.insurance,r.labor,r.known,r.afterPremium].every(money)||
+   r.basic!==sum(r.cards.map(c=>c.amount)))return false
+ const subtotal=sum([r.sessionPay,r.assistPay,r.basic,r.loss,r.gain])
+ if(r.known!==(subtotal===null?null:sum([subtotal,r.parking])))return false
+ return r.afterPremium===([r.known,r.insurance,r.labor].every(Number.isFinite)?sum([r.known,-r.insurance,-r.labor]):null)
+}
+function pendingMoney(v){
+ return Number.isFinite(v)?dollar(v):'<span class="not-priced">待補</span>'
+}
+function pendingNote(r){
+ const missing=[]
+ if(r.scheduleSource!=='file')missing.push('全院班表')
+ if(!r.visitsThrough)missing.push('就診月報')
+ if(r.cards.some(c=>!c.through))missing.push('卡序')
+ if(!r.medThrough)missing.push('醫令清單')
+ if(r.missingTiers)missing.push('自費傷科分級')
+ if(r.cards.some(c=>c.through&&c.amount===null)||r.cards.every(c=>c.through)&&r.loss===null||r.medThrough&&r.gain===null&&!r.missingTiers)missing.push('人次或截止日核對')
+ if(r.known!==null&&(r.insurance===null||r.labor===null))missing.push('保費')
+ return missing.length?'待補或核對　'+missing.join('、'):'本人的已知項目已列入'
+}
+function pendingRows(r){
+ const dateHint=v=>v?esc(v.slice(5).replace('-','/')):''
+ const coverage=(printed,actual)=>actual&&printed!==actual?'實績至 '+dateHint(actual)+'（原標示 '+dateHint(printed)+'）':dateHint(printed)
+ const detail=(name,v,hint)=>row(name+(hint?'<small>'+esc(hint)+'</small>':''),pendingMoney(v))
+ const known=r.known!==null
+ const visits=r.visitsThrough?'月報至 '+dateHint(r.visitsThrough):''
+ return '<div class="pending-lines">'+
+  (r.scheduleSource==='book'?'<p class="pending-help">全院班表待補，目前依薪資簿班表計算。</p>':'')+
+  detail('開診費',r.sessionPay,r.sessions===null?'':r.sessions+' 節　'+visits)+
+  detail('協助開單費',r.assistPay,r.assists===null?'':r.assists+' 人次　'+visits)+
+  r.cards.map((c,i)=>detail(['早診','午診','晚診'][i]+'看診抽成',c.amount,[coverage(c.through,c.cutoff),c.reason].filter(Boolean).join('　'))).join('')+
+  detail('內針倒扣',r.loss,r.loss===null?'待三班同日資料核對':'')+
+  detail('醫令加成',r.gain,[coverage(r.medThrough,r.medCutoff),r.missingTiers?'自費傷科 '+r.missingTiers+' 次待分級':'',r.medThrough&&r.gain===null&&!r.missingTiers?'超過截止日，未計入':''].filter(Boolean).join('　'))+
+  detail('停車補助',known?r.parking:null,'')+
+  detail('已知項目小計',r.known,'')+
+  detail('健保',known&&r.insurance!==null?-r.insurance:null,'')+
+  detail('勞保',known&&r.labor!==null?-r.labor:null,'')+
+  '<div class="pending-end">'+detail('扣保費後試算',r.afterPremium,'')+'</div></div>'
+}
+function pendingHero(v,total,subtitle){
+ const stamp='<div class="live-stamp"><span class="trial-type">期中試算・待補</span><span>截至 '+esc(v.through.slice(5).replace('-','/'))+'　·　第 '+v.rev+' 版</span></div>'
+ return sec(stamp+payTotal('已知項目小計',total,7,false,'待補')+'<p>'+subtitle+'</p><p>待補項目及其他個人加扣款尚未計入。</p>','green live-total pending-hero')
+}
+function pendingAdminPanel(v){
+ const total=key=>{
+  const rows=v.rows.filter(r=>r.known!==null)
+  return rows.length&&rows.every(r=>Number.isFinite(r[key]))?rows.reduce((s,r)=>s+Math.round(100*r[key]),0)/100:null
+ }
+ if(new Set(v.rows.map(r=>r.id)).size!==v.rows.length||v.rows.some(r=>r.ym!==v.ym||r.rev!==v.rev||r.through!==v.through||!validPending(r))||
+   v.total!==total('known')||v.afterPremium!==total('afterPremium'))return note('待補試算金額待核對，請重新整理。')
+ const lines=v.rows.map(r=>'<details><summary><span><strong>'+esc(r.name)+'</strong><small>'+esc(pendingNote(r))+'</small></span><b>'+pendingMoney(r.known)+'</b></summary>'+pendingRows(r)+'</details>').join('')
+ return pendingHero(v,v.total,'已收 '+v.received+' / '+v.required+' 份　·　扣保費後 '+pendingMoney(v.afterPremium))+
+  sec('<div class="book-title">'+h('各醫師試算')+'<small>已知小計</small></div>'+lines,'pending-group')
+}
 function adminCommissionPanel(v){
  if(!state?.admin||v.ym!==ym||!v.rows?.length||v.rows.some(r=>state.names[r.id]!==r.name))return ''
+ if(v.partial)return pendingAdminPanel(v)
  const t=v.total,count=whole,parts=v.rows.map(a=>verifiedAdminParts(v,a))
  const ready=parts.every(x=>Number.isFinite(x?.net))
  const total=ready?parts.reduce((s,p)=>s+Math.round(p.net*100),0)/100:null
@@ -1155,6 +1229,8 @@ function bindAdminCommission(scope,v){
  })
 }
 function trialPage(t,n){
+ if(t.partial)return picker()+pendingHero(t,t.known,'扣保費後試算　'+pendingMoney(t.afterPremium))+
+  sec(h('我的試算明細')+'<p class="pending-help">'+esc(pendingNote(t))+'</p>'+pendingRows(t),'my-pending')
  const cutoff=Number(t.through.slice(5,7))+' 月 '+Number(t.through.slice(-2))+' 日'
  const tag='<div class="live-stamp"><span class="trial-type">'+esc(t.status)+'</span><span>截至 '+cutoff+'</span></div>'
  const metrics=[['開診',t.sessions,'診'],['實看',t.real,'人次'],['協助開單',t.assists,'人次']]
@@ -1233,10 +1309,11 @@ const tally=(rs,k)=>k==='net'?rs.reduce((s,x)=>s+Math.round(x.net*100),0)/100:rs
 const newest=rs=>rs.map(r=>r.ym).sort().pop()||''
 const live=typeof livePayroll==='undefined'?null:livePayroll
 function personalTrial(data){
- const t=data?.trial
+ const t=data?.pendingTrial||data?.trial
  if(!t||data.admin!==false||!Object.hasOwn(data.names,t.id)||Object.keys(data.names).length!==1||
     !/^20\d\d-(0[1-9]|1[0-2])$/.test(t.ym)||typeof t.through!=='string'||!t.through.startsWith(t.ym+'-')||
     data.records.some(r=>r.ym===t.ym&&r.published))return null
+ if(t.partial)return data.pendingTrial===t&&validPending(t)?t:null
  if(t.estimate){
   const {insurance,labor,bonus,deduction,net}=t.estimate
   const parts={parking:t.parking,insurance,labor,bonus,deduction}

@@ -869,5 +869,24 @@ article:not(.login):has(.commission-layout){background:linear-gradient(#f9faf5,#
  .c-switch:before,.g>summary svg{transition:transform .14s ease-in-out}
 }
 
+/* Partial reports share the same monthly stamp and money masking. */
+.pending-hero .trial-type{background:#ffedc3;color:#734308}
+.pending-hero .not-priced{color:#ffedc3}
+.pending-group details{border-top:1px solid #e0e5dc}
+.pending-group summary{display:grid;grid-template-columns:1fr auto 14px;align-items:center;gap:10px;padding:16px 0;cursor:pointer;list-style:none}
+.pending-group summary::-webkit-details-marker{display:none}
+.pending-group summary:after{content:"";width:7px;height:7px;border:solid #386e65;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.pending-group details[open] summary:after{transform:rotate(225deg)}
+.pending-group summary strong{color:#174a43}
+.pending-group summary small,.pending-lines small{display:block;font-size:13px;line-height:1.5;color:#846030;margin-top:3px;font-weight:500}
+.pending-group summary b,.pending-lines .row b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.pending-lines .row{min-height:42px;gap:8px;padding:9px 0;font-size:15px}
+.pending-lines .row span{min-width:0;overflow-wrap:anywhere}
+.pending-help{background:#fbf4e4;color:#744d14;font-size:14px;line-height:1.55;padding:10px 12px;border-radius:8px}
+.pending-end .row{border-top:1px solid #c5ded5;color:#134f44;font-weight:700}
+.pending-group .not-priced,.my-pending .not-priced{color:#885a10;font-size:14px}
+.pending-group details[open] .pending-lines{padding:0 8px 8px}
+@media(max-width:370px){.pending-group summary{gap:6px}.pending-lines .row{font-size:14px}.pending-group details[open] .pending-lines{padding-inline:0}}
+
 :root{--scene:url(../scene.webp);--icons:url(icons.webp);--herbs:url(herbs.webp)}
 #google-button{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;min-height:44px}#google-button:empty{min-height:0}#browser-copy[hidden],#browser-address[hidden]{display:none!important}#browser-address{overflow-wrap:anywhere;user-select:all;-webkit-user-select:all;font-size:14px}#login-status{font-size:14px;line-height:1.65;margin:10px auto;color:#724027}#retry[hidden]{display:none!important}.login a.row{justify-content:center;min-height:44px;color:#194939}.login>main .line{margin-bottom:12px}
