@@ -1,9 +1,11 @@
 import {scopes,findBook,getIndex,getMonth} from './data.mjs';
 
 const byId = id => document.getElementById(id);
-const fmt = new Intl.NumberFormat('zh-TW',{maximumFractionDigits:4});
-const currency = value => value === null ? '待填' : 'NT$ ' + fmt.format(value);
-const qty = value => value === null ? '待填' : fmt.format(value);
+const fmt = new Intl.NumberFormat('zh-TW',{maximumFractionDigits:0});
+const whole = value => fmt.format(Math.abs(value) < .5 ? 0 : value);
+const approx = value => Math.abs(value - Math.round(value)) > 1e-9 ? '≈' : '';
+const currency = value => value === null ? '待填' : 'NT$ ' + whole(value);
+const qty = value => value === null ? '待填' : approx(value) + whole(value);
 const monthLabel = value => String(value).slice(0,4) + ' 年 ' + Number(String(value).slice(4)) + ' 月';
 const fields = ['net','subtotal','extras','gross','deductions','sessions','visits','assist','stage','checkStatus'];
 let token = '', book = '', entries = [], active, expiry, attempt = 0, authTimer;
@@ -58,6 +60,9 @@ function render(entry,data) {
     li.append(element('span',item.status + '　'),item.name + (item.note ? '｜' + item.note : ''));
     byId('issues').append(li);
   }
+  if (data.groups.some(group => group.items.some(item => [item.rate,item.qty,item.amount].some(approx) || approx(item.pct * 100)))) {
+    byId('groups').append(element('p','≈ 表示約數。各項與合計分別四捨五入，按原單價計薪。'));
+  }
   for (const group of data.groups) {
     const panel = element('details',null,'group');
     const summary = element('summary',group.name);
@@ -73,8 +78,8 @@ function render(entry,data) {
     for (const item of group.items) {
       const row = body.insertRow();
       const parts = ['數量 ' + qty(item.qty)];
-      if (item.rate !== null) parts.push('單價 ' + currency(item.rate));
-      if (item.pct !== null) parts.push('抽成 ' + fmt.format(item.pct * 100) + '%');
+      if (item.rate !== null) parts.push('單價 ' + approx(item.rate) + currency(item.rate));
+      if (item.pct !== null) parts.push('抽成 ' + qty(item.pct * 100) + '%');
       row.append(element('td',item.name),element('td',parts.join(' · '),'rate'),element('td',currency(item.amount),'num'));
     }
     panel.append(summary,table);

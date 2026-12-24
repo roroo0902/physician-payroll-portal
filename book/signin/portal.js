@@ -648,7 +648,7 @@ function dutyCalendar(person,label){
  const metrics=[['固定',planned],['休診','−'+off],['被代診','−'+away],['代診','+'+cover]].map(([k,n])=>'<div>'+k+'<b>'+n+'</b></div>').join('')
  const detail='<details class="duty-detail"><summary>班別時間與異動明細（'+changes.length+'）</summary>'+
     times.map((t,k)=>row(shifts[k]+'診',t)).join('')+(changes.length?changes.join(''):note('本月沒有代診或休診'))+'</details>'
- return sec('<div class="duty-total"><div><span>'+esc(label)+'</span><strong>'+count+' 節</strong></div><div><span>開診費 · 每節 '+dollar(fee)+'</span><strong>'+dollar(amount)+'</strong></div></div>'+
+ return sec('<div class="duty-total"><div><span>'+esc(label)+'</span><strong>'+count+' 節</strong></div><div><span>開診費 · 每節 '+unitPrice(fee)+'</span><strong>'+dollar(amount)+'</strong></div></div>'+
    '<div class="duty-metrics">'+metrics+'</div>'+legend+'<div class="duty-grid" role="group" aria-label="'+date(month)+'出診月曆">'+grid+'</div>'+
    '<p class="duty-caption">上診、代診計費。被代診、休診不計費。</p>'+detail,'duty-wrap')
 }
@@ -667,12 +667,14 @@ function orderCard(review,compact=false){
  const [,m,d]=through.split('-').map(Number)
  const period=m+'/1–'+m+'/'+d
  const dateLabel='<span class="order-date'+(complete?' complete':'')+'">'+period+' · '+(complete?'全月待核對':'期中試算')+'</span>'
- const price='<div class="order-cost"><span>'+count+' 人次 × '+dollar(rate)+'</span><b>'+dollar(amount)+'</b></div>'
+ const approx=!hide&&roundedMark(rate)
+ const formula=count+' 人次 '+(approx?'· ':'× ')+unitPrice(rate)
+ const price='<div class="order-cost"><span>'+formula+'</span><b>'+dollar(amount)+'</b></div>'
  const detail=basis[2].map(([day,j,n])=>row(m+'/'+day+'　'+'早午晚'[j]+'診',n+' 人次')).join('')
  const more=detail?'<details><summary>逐日明細（'+shifts+' 個時段）</summary>'+detail+'</details>':''
  const link=basis[3]==='月結試算'?'<span>全月試算 第 '+basis[4]+' 版</span>':state.ordersUrl?'<a href="'+esc(state.ordersUrl)+'" target="_blank" rel="noopener">看診彙總 ↗</a>':''
  const counts=split.map((n,j)=>'<div>'+'早午晚'[j]+'診 <b>'+n+'</b></div>').join('')
- if(compact)return '<details class="inline-fold order-summary"><summary>協助開單 <span>'+count+' 人次 × '+dollar(rate)+' = '+dollar(amount)+'</span></summary>'+
+ if(compact)return '<details class="inline-fold order-summary"><summary>協助開單 <span>'+formula+(approx?'　合計 ':' = ')+dollar(amount)+'</span></summary>'+
    dateLabel+'<div class="order-split">'+counts+'</div>'+link+more+'</details>'+
    (complete?'':'<p class="calendar-changes">僅計至 '+m+'/'+d+'，補齊全月資料後才能發布。</p>')
  return sec('<div class="order-head"><h3>協助開單</h3>'+dateLabel+'</div>'+price+'<div class="order-split">'+counts+'</div>'+
@@ -768,7 +770,7 @@ function knownAmount(t){
  return netFields.reduce((sum,[k,,sign])=>partMoney_(p[k])?sum+sign*Math.round(p[k]*100):sum,Math.round(t.gross*100))/100
 }
 function signedPart(v,sign){
- return v===null?'<span class="net-missing">待補</span>':(hide||v===0?'':sign>0?'＋ ':'− ')+dollar(v)
+ return v===null?'<span class="net-missing">待補</span>':(hide||Math.abs(v)<.5?'':sign>0?'＋ ':'− ')+dollar(v)
 }
 function personalAmounts(t,ready){
  const p=personalValues(t)
@@ -917,7 +919,7 @@ function openNet(){
 // Show the saved calculation, never the current rate card. The trial tuples
 // are [label, quantity, rate, amount]. Book items put the amount before rate.
 function commissionMoney(n){
- return !hide&&n<0?'−'+dollar(-n):dollar(n)
+ return !hide&&n<=-.5?'−'+dollar(-n):dollar(n)
 }
 function commissionSum(lines){
  return lines.reduce((s,l)=>s+Math.round(l.amount*100),0)/100
@@ -937,7 +939,7 @@ function commissionName(label,price){
 function trialCommission(t){
  if(!t.commission)return ''
  const {lines,uncapped,tiers}=t.commission
- const count=n=>n.toLocaleString('zh-TW')
+ const count=whole
  const items=lines.map(([label,n,price,amount],j)=>{
   const unit=j===0?'節':j===19?'單位':j===24||j===26?'天':j===25?'隻':j>=20&&j<=23||j===27?'次':'人次'
   const hint=j===2&&t.assists?'純藥 '+count(n+t.assists)+' 人次，扣除協助開單 '+count(t.assists)+' 人次':
@@ -999,7 +1001,7 @@ function bindCommissionReading(book){
 }
 function commissionBook(groups,total,recorded){
  const names=['開診與協助開單','門診抽成','醫令加成','自費抽成','超額倒扣','原單其他項目']
- const money=commissionMoney,count=n=>n.toLocaleString('zh-TW',{maximumFractionDigits:3})
+ const money=commissionMoney,count=whole
  const all=groups.flat()
  const title='<div class="book-title">'+h('抽成細項')+'<span class="item-count">'+(recorded?'原單明細':all.length+' 項')+'</span></div>'
  if(hide)return sec(title+'<p class="masked-lines">已隱藏單價及金額，請點選眼睛圖示查看細項。</p>','commission-book masked')
@@ -1011,15 +1013,15 @@ function commissionBook(groups,total,recorded){
  function renderLine(l){
   const {label,n,price,amount,unit,hint,tiers,j,card}=l
   const numeric=Number.isFinite(n),graded=price==='分級計價'
-  const qty=numeric?count(n):n==null||n===''?'原單未列數量':esc(n)
-  const rate=Number.isFinite(price)?money(price):graded?'分級計價':'未列'
+  const qty=numeric?roundedMark(n)+count(n):n==null||n===''?'原單未列數量':esc(n)
+  const rate=Number.isFinite(price)?roundedMark(price)+money(price):graded?'分級計價':'未列'
   const symbol=unit==='人次'?'people':unit==='節'||unit==='天'?'calendar':'count'
   const unitName=numeric&&units[unit]||'數量'
   const q='<span class="c-qty"><span class="c-label">'+icon(symbol)+unitName+'</span><span class="c-number"><span class="c-value">'+qty+'</span>'+
    (numeric&&!card&&unit?'<span class="c-suffix"> '+unit+'</span>':'')+'</span></span>'
   const r='<span class="c-rate"><span class="c-label">'+icon('price')+(graded?'計價':'單價')+'</span><span class="c-value">'+rate+'</span></span>'
-  const op=numeric&&Number.isFinite(price)?'×':'·'
-  const split=(tiers||[]).map(([q,p,share,fee])=>'<div class="tier"><span><span class="t-qty">'+count(q)+' 人次</span> × <span class="t-rate">'+money(p)+'</span> × '+count(share)+'%</span><b>'+money(fee)+'</b></div>').join('')
+  const op=numeric&&Number.isInteger(n)&&Number.isInteger(price)?'×':'·'
+  const split=(tiers||[]).map(([q,p,share,fee])=>'<div class="tier"><span><span class="t-qty">'+count(q)+' 人次</span> × <span class="t-rate">'+roundedMark(p)+money(p)+'</span> × '+roundedMark(share)+count(share)+'%</span><b>'+money(fee)+'</b></div>').join('')
   return '<div data-item="'+j+'" class="commission-line'+(isZero(l)?' empty-item':'')+(amount<0?' negative':'')+(!numeric||graded?' text-value':'')+'">'+
    '<div class="c-line"><strong>'+commissionName(label,price)+'</strong><div class="c-calc">'+q+'<span class="c-times">'+op+'</span>'+r+'</div><b>'+money(amount)+'</b></div>'+
    (hint?'<div class="c-hint">'+icon('info')+'<span>'+esc(hint)+'</span></div>':'')+split+'</div>'
@@ -1049,7 +1051,9 @@ function commissionBook(groups,total,recorded){
  }
  const contents=[[0,1],[2,3,4,5]].map(keys=>'<div class="stack">'+keys.map(group).join('')+'</div>').join('')
  const sum='<div class="commission-total"><span>'+(recorded?'原單項目小計':'門診與醫令小計')+'</span><b>'+money(total)+'</b></div>'
- return sec(tools+'<div class="groups">'+contents+'</div>'+sum,'commission-book'+(recorded?' recorded':''))
+ const explanation=all.some(l=>roundedMark(l.price)||roundedMark(l.amount)||roundedMark(l.n)||l.tiers?.some(t=>t.some(roundedMark)))?
+  '<p class="c-rounding">'+roundingNote+'</p>':''
+ return sec(tools+explanation+'<div class="groups">'+contents+'</div>'+sum,'commission-book'+(recorded?' recorded':''))
 }
 function bindCommission(scope){
  const book=scope.querySelector('.commission-book:not(.masked)')
@@ -1085,7 +1089,7 @@ function verifiedAdminParts(v,a){
 }
 function adminCommissionPanel(v){
  if(!state?.admin||v.ym!==ym||!v.rows?.length||v.rows.some(r=>state.names[r.id]!==r.name))return ''
- const t=v.total,count=n=>n.toLocaleString('zh-TW'),parts=v.rows.map(a=>verifiedAdminParts(v,a))
+ const t=v.total,count=whole,parts=v.rows.map(a=>verifiedAdminParts(v,a))
  const ready=parts.every(x=>Number.isFinite(x?.net))
  const total=ready?parts.reduce((s,p)=>s+Math.round(p.net*100),0)/100:null
  const tag='<span class="trial-type">'+esc(v.status)+'</span>'
@@ -1106,7 +1110,7 @@ function adminCommissionPanel(v){
   '<div class="live-detail">'+adminCommissionSheet(selected)+'</div><div class="pay-other"><div class="active-adjust">'+adminCommissionAdjust(v,selected)+'</div>'+recap+'</div></div>'
 }
 function adminCommissionSheet(a){
- return '<div class="detail-header" tabindex="-1"><strong>'+esc(a.name)+'</strong><span>開診 '+a.sessions+' 診</span><span>實看 '+a.real.toLocaleString('zh-TW')+' 人次</span><span>協助開單 '+a.assists.toLocaleString('zh-TW')+' 人次</span>'+
+ return '<div class="detail-header" tabindex="-1"><strong>'+esc(a.name)+'</strong><span>開診 '+a.sessions+' 診</span><span>實看 '+whole(a.real)+' 人次</span><span>協助開單 '+whole(a.assists)+' 人次</span>'+
   '<button type="button" class="back-roster">返回名單</button></div>'+trialCommission(a)
 }
 function adminCommissionAdjust(v,a){
@@ -1154,7 +1158,7 @@ function trialPage(t,n){
  const cutoff=Number(t.through.slice(5,7))+' 月 '+Number(t.through.slice(-2))+' 日'
  const tag='<div class="live-stamp"><span class="trial-type">'+esc(t.status)+'</span><span>截至 '+cutoff+'</span></div>'
  const metrics=[['開診',t.sessions,'診'],['實看',t.real,'人次'],['協助開單',t.assists,'人次']]
- const counts='<div class="live-counts">'+metrics.map(([k,v,u])=>'<span>'+k+'<b>'+v.toLocaleString('zh-TW')+' <small>'+u+'</small></b></span>').join('')+'</div>'
+ const counts='<div class="live-counts">'+metrics.map(([k,v,u])=>'<span>'+k+'<b>'+whole(v)+' <small>'+u+'</small></b></span>').join('')+'</div>'
  const ready=Number.isFinite(t.estimate?.net)
  const money=n!==2?'':!t.estimate?trialAmount(t,'本月薪資試算'):
    payTotal(ready?'本月預估實領':'本月薪資試算',ready?t.estimate.net:knownAmount(t),7,ready&&dollar(t.estimate.net).length<=11)+
@@ -1204,7 +1208,13 @@ let state=null,page=1,id='',ym='',busy=false,hide=false,editorMonth='',mode='all
 const titles=['','登入','我的薪資','薪資計算明細','門診分析','年度統計','個人設定','薪資單預覽','確認薪資','提出疑問','全體薪資總覽','醫師薪資紀錄','薪資輸入','健保與單價','薪資核對','發布管理','薪資提問','帳號管理','異動紀錄','出診月曆','班表與開診費']
 const verbs={invite:'寄送啟動邀請',remind:'補寄薪資通知',account:'帳號設定',rule:'更新參數',estimate:'本月加扣款',draft:'儲存草稿',publish:'發布薪資',ask:'提出疑問',reply:'回覆提問',confirm:'確認薪資'}
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
-const dollar=n=>hide?'••••':Number.isFinite(n)?'$'+n.toLocaleString('zh-TW',{maximumFractionDigits:2}):'—'
+// Round only for display. Keep signed half units symmetric and avoid a visible negative zero.
+const wholeFormat=new Intl.NumberFormat('zh-TW',{maximumFractionDigits:0})
+const whole=n=>wholeFormat.format(Math.abs(n)<.5?0:n)
+const roundedMark=n=>Number.isFinite(n)&&!Number.isInteger(n)?'≈':''
+const dollar=n=>hide?'••••':Number.isFinite(n)?'$'+whole(n):'—'
+const unitPrice=n=>(hide?'':roundedMark(n))+dollar(n)
+const roundingNote='≈ 表示約數。各項與合計分別四捨五入，按原單價計薪。'
 const date=v=>v?(+v.slice(0,4)-1911)+' 年 '+Number(v.slice(5))+' 月':'尚無月份'
 const pic=(k,h=true)=>'<span class="pic '+(h?'herb':'')+'" style="--x:'+k%3*50+'%;--y:'+Math.floor(k/3)*50+'%"></span>'
 const btn=(t,fn,c='btn')=>'<button type="button" class="'+c+'" data-click="'+esc(fn)+'">'+t+'</button>'
@@ -1219,7 +1229,7 @@ const options=(items,v)=>items.map(([key,label])=>'<option value="'+esc(key)+'" 
 const select=(items,v,fn)=>'<select data-change="'+esc(fn)+'">'+options(items,v)+'</select>'
 const status=r=>r.confirmed?'已確認':r.published?'已發布':r.issues.length?'待核對':r.draft?'草稿':'尚未發布'
 const chip=r=>'<span class="chip '+(r.issues.length?'orange':r.published?'':'gold')+'">'+status(r)+'</span>'
-const tally=(rs,k)=>rs.reduce((s,x)=>s+x[k],0)
+const tally=(rs,k)=>k==='net'?rs.reduce((s,x)=>s+Math.round(x.net*100),0)/100:rs.reduce((s,x)=>s+x[k],0)
 const newest=rs=>rs.map(r=>r.ym).sort().pop()||''
 const live=typeof livePayroll==='undefined'?null:livePayroll
 function personalTrial(data){
@@ -1490,8 +1500,8 @@ function payBreakdown(r){
   '應發 '+dollar(r.gross)+'　− 個人健保 '+dollar(r.insurance)+(r.laborUnlisted?'　勞保原表未列':'　− 個人勞保 '+dollar(r.labor??0))
 }
 function averageLabel(total,visits){
- const average=averageVisits_(total,visits)
- return average===''?'':average.toFixed(1)+' 人次'
+ // The stored average already has one decimal. Round the original ratio just once.
+ return averageVisits_(total,visits)===''?'':whole(total/visits)+' 人次'
 }
 function stats(r){
  const cells=[['開診',r.visits+' 診'],['門診',r.total+' 人次'],['協助開單',r.orders+' 人次'],['每診平均',averageLabel(r.total,r.visits)]]
@@ -1500,8 +1510,11 @@ function stats(r){
 function details(r,print=false){
  if(hide&&r.items.length)return note('已隱藏薪資項目中的單價與金額。')
  if(!r.items.length)return note('原表僅有月薪總額，尚無逐項明細。')
- return r.items.filter(x=>!print||!r.parking||x[0]!=='停車補助').map(([t,q,v,p])=>{
-  const detail=(q==null||q===''?'未列數量':'數量 '+esc(q))+(p!=null?' × '+dollar(p):'')
+ const explanation=r.items.some(([,q,v,p])=>roundedMark(q)||roundedMark(v)||roundedMark(p))?'<p class="c-rounding">'+roundingNote+'</p>':''
+ return explanation+r.items.filter(x=>!print||!r.parking||x[0]!=='停車補助').map(([t,q,v,p])=>{
+  const quantity=Number.isFinite(q)?roundedMark(q)+whole(q):esc(q)
+  const op=roundedMark(q)||roundedMark(p)?' · ':' × '
+  const detail=(q==null||q===''?'未列數量':'數量 '+quantity)+(p!=null?op+unitPrice(p):'')
   return print?row(esc(t)+'<br><small>'+detail+'</small>',dollar(v)):
    '<details class="inline-fold detail-line"><summary>'+esc(t)+' <span>'+dollar(v)+'</span></summary><div class="hint">'+detail+'</div></details>'
  }).join('')
@@ -1589,13 +1602,14 @@ function questions(){
  }).join('')
 }
 function issueText(issue,r,detail){
+ const difference=n=>n!==0&&Math.abs(n)<.5?'不到 1 元':dollar(Math.abs(n))
  const extra=/^未命名欄 (-?\d+(?:\.\d+)?) 元待確認$/.exec(issue)
  if(extra)return '請確認 '+dollar(Number(extra[1]))+' 的用途'
  const delta=/^實支差額 (-?\d+(?:\.\d+)?)$/.exec(issue)
- if(delta)return '實領與應發扣除健保、勞保後相差 '+dollar(Math.abs(Number(delta[1])))
+ if(delta)return '實領與應發扣除健保、勞保後相差 '+difference(Number(delta[1]))
  if(issue==='原檔總計與支付不符'){
   const diff=r.fileTotal-(r.subtotal??r.gross)
-  if(detail&&Number.isFinite(r.fileTotal)&&Number.isFinite(r.gross)&&diff)return (r.parking?'原檔合計比薪資小計':'原檔合計比應發薪資')+(diff>0?'多 ':'少 ')+dollar(Math.abs(diff))
+  if(detail&&Number.isFinite(r.fileTotal)&&Number.isFinite(r.gross)&&diff)return (r.parking?'原檔合計比薪資小計':'原檔合計比應發薪資')+(diff>0?'多 ':'少 ')+difference(diff)
   return r.parking?'原檔合計和薪資小計不同':'原檔合計和應發薪資不同'
  }
  const labels={'門診分類合計不符':'各科人次加總和總人次不同','金額或人次缺值':'金額或人次缺漏，請核對原檔','明細與原檔不符':'明細加總和原檔合計不同','原檔月份不符':'原檔月份和薪資月份不同'}
@@ -1631,7 +1645,8 @@ function review(r){
   (details?'<details class="source-check"><summary>查看原檔與備註</summary>'+details+'</details>':''),'check-result')
 }
 function entry(line=['','','']){
- return '<div class="entry"><input aria-label="項目名稱" placeholder="項目名稱，如門診抽成" maxlength="80" value="'+esc(line[0])+'"><input type="number" step="0.01" aria-label="數量" placeholder="數量" value="'+esc(line[1])+'"><input type="number" step="0.01" aria-label="單價或扣款" placeholder="單價／扣款" value="'+esc(line[2])+'">'+btn('×','removePayItem(this)','').replace('<button ','<button aria-label="移除這個項目" ')+'</div>'
+ const cell=(label,placeholder,value)=>'<span class="entry-cell"><input type="number" step="0.01" aria-label="'+label+'" placeholder="'+placeholder+'" value="'+esc(value)+'"><span class="entry-rounded" aria-hidden="true"></span></span>'
+ return '<div class="entry"><input aria-label="項目名稱" placeholder="項目名稱，如門診抽成" maxlength="80" value="'+esc(line[0])+'">'+cell('數量','數量',line[1])+cell('單價或扣款','單價／扣款',line[2])+btn('×','removePayItem(this)','').replace('<button ','<button aria-label="移除這個項目" ')+'</div>'
 }
 function payload(){
  return {visits:num('visits'),orders:num('orders'),internal:num('internal'),injury:num('injury'),both:num('both'),parking:num('parking'),labor:num('labor'),adjust:num('adjust'),lines:[...document.querySelectorAll('.entry')].map(el=>[...el.querySelectorAll('input')].map((x,j)=>j?x.valueAsNumber:x.value)),reason:val('reason')}
@@ -1714,6 +1729,12 @@ function preview(){
  let out=el('preview')
  if(!out)return
  if(el('item-count'))el('item-count').textContent=el('lines').childElementCount+' 項'
+ // The original number input remains the only value read by payload and draft restoration.
+ for(const input of out.closest('.edit-body').querySelectorAll('.entry-cell input')){
+  const n=input.valueAsNumber,display=input.nextElementSibling
+  display.textContent=roundedMark(n)?'≈'+whole(n):''
+  input.classList.toggle('has-fraction',!!display.textContent)
+ }
  const review=editorReview(),assist=editorAssist()
  if(assist?.problem){out.textContent=assist.problem;return}
  if(review?.problem){out.textContent=review.problem;return}
@@ -1811,8 +1832,8 @@ function saveRule(){
  send('rule',args,13,selectedDoctor(),editorMonth)
 }
 function rulePage(who,rule,fixed,assist){
- const history=state.rules.filter(x=>x.id===id).reverse().map(x=>row(date(x.ym),'每診 '+dollar(x.session)+'／開單 '+dollar(x.order)+'／健保 '+dollar(x.insurance)+
-  (x.commission?'<br>自費針灸 '+dollar(x.commission.acu)+'<br>傷科 '+x.commission.tiers.map(n=>esc(n)+'%').join('、'):''))).join('')
+ const history=state.rules.filter(x=>x.id===id).reverse().map(x=>row(date(x.ym),'每診 '+unitPrice(x.session)+'／開單 '+unitPrice(x.order)+'／健保 '+dollar(x.insurance)+
+  (x.commission?'<br>自費針灸 '+unitPrice(x.commission.acu)+'<br>傷科 '+x.commission.tiers.map(n=>roundedMark(n)+whole(n)+'%').join('、'):''))).join('')
  const profile=rule?.commission||state.commissionDefaults
  const commission=profile?'<div class="commission-settings">'+h('自費抽成')+
   field('acu','自費針灸（元／次）',profile.acu)+
@@ -1863,7 +1884,7 @@ function draftForm(who,r,rule,check,assist){
  const rateHint=premium?'固定健保 '+dollar(premium.insurance)+' · 勞保 '+dollar(premium.labor):rule?'個人健保 '+dollar(rule.insurance):'請先設定個人健保與單價'
  const start=sec(step(1,'醫師與月份')+editorPick(who,'薪資月份')+
   '<div class="rate-link"><span>'+rateHint+'</span>'+btn('醫師薪資參數'+icon('right'),'go(13)','mini-action')+'</div>'+
-  (rule&&!assist&&!check?'<div class="hint">每診 '+dollar(rule.session)+' · 每次開單 '+dollar(rule.order)+'</div>':'')+
+  (rule&&!assist&&!check?'<div class="hint">每診 '+unitPrice(rule.session)+' · 每次開單 '+unitPrice(rule.order)+'</div>':'')+
   previousPay(r),'edit-panel')
  const schedule=sourceSchedule(check)
  const verify=check?.personal&&!check.problem?'<label class="mail-check duty-verify"><input type="checkbox" id="duty-checked">我已核對本月出診、代診與休診</label>':''
@@ -1871,7 +1892,7 @@ function draftForm(who,r,rule,check,assist){
   (check?.personal?dutyTiming(editorMonth):'')+schedule+orderCard(assist,true)+editorCounts(r,intake,check,assist)+verify,'edit-panel')
  const items='<details class="inline-fold line-items" id="item-list"'+(lines.length>0&&lines.length<=2&&!intake?' open':'')+'>'+
   '<summary>計薪項目 <span id="item-count">'+lines.length+' 項</span></summary>'+
-  '<p class="hint">填寫項目、數量和單價。扣款請填負單價。</p><div id="lines">'+lines.map(entry).join('')+'</div></details>'
+  '<p class="hint">扣款請填負單價。≈ 表示約數，點選欄位可核對計薪原值。</p><div id="lines">'+lines.map(entry).join('')+'</div></details>'
  const finish=sec(step(3,'調整金額與儲存')+items+btn(icon('cover')+'新增項目','addPayItem()','add-item')+
   (premium?readonly('draft-insurance','健保扣款（元）',premium.insurance):'')+
   '<div class="monthly-extras">'+parkingField+laborField+'</div>'+
