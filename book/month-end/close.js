@@ -172,12 +172,17 @@
     const extra = (a) => a && ("parking" in a || "payable" in a);
     const projected = extra(r.total) || r.rows.some(extra);
     if (projected) prices.push("parking", "payable");
+    const insured = (a) => a && ["insurance", "labor", "afterPremium"].some((k) => k in a);
+    const completePremium = r.rows.every(insured);
+    ok(!!insured(r.total) === completePremium);
+    if (completePremium) prices.push("insurance", "labor", "afterPremium");
     if (batch2) ok(batch2.ym === month && r.through === batch2.through && r.rows.length === batch2.doctors.length && r.rows.length === Object.keys(people).length);
     for (const a of r.rows) {
       ok(/^D\d+$/.test(a.id) && !ids.has(a.id) && typeof a.name === "string" && a.name.trim() && a.name === people[a.id]);
       ids.add(a.id);
       ok(qty.every((k) => count(a[k])) && prices.every((k) => money(a[k])) && a.gross >= 0);
       if (projected) ok(a.parking >= 0 && cents(a.payable) === cents(a.gross) + cents(a.parking));
+      if (insured(a)) ok(projected && [a.insurance, a.labor, a.afterPremium].every(money) && a.insurance >= 0 && a.labor >= 0 && cents(a.afterPremium) === cents(a.payable) - cents(a.insurance) - cents(a.labor));
       ok(a.raw === a.real + a.assists && a.first + a.later === a.raw && a.internal + a.both + a.injury === a.real);
       ok(Array.isArray(a.lines) && a.lines.length === 30 && a.lines.every((l, i) => Array.isArray(l) && count(l[1]) && money(l[3]) && (i === 28 || money(l[2]) && cents(l[1] * l[2]) === cents(l[3]))));
       const group = (from, to) => sum(a.lines.slice(from, to).map((l) => cents(l[3])));
@@ -298,7 +303,7 @@
   }
   function job(data) {
     return new Promise((yes, no) => {
-      const w = worker || (worker = new Worker("reader.js?v=faa62659d023"));
+      const w = worker || (worker = new Worker("reader.js?v=19cd4d3c2238"));
       function finish() {
         clearTimeout(timer);
         abortJob = null;
@@ -334,7 +339,7 @@
   }
   function currentHistory() {
     const L = info.latest;
-    return L ? '<div class="prior"><span><strong>第 ' + n(L.rev) + " 版　" + esc(L.status) + "</strong><small>截至 " + esc(L.through) + "　／　" + dollars(L.payable ?? L.gross) + " 元" + (L.parking ? "（含停車補助）" : "") + '</small></span><button data-act="history">查看已存試算</button></div>' : "";
+    return L ? '<div class="prior"><span><strong>第 ' + n(L.rev) + " 版　" + esc(L.status) + "</strong><small>截至 " + esc(L.through) + "　／　" + dollars(L.payable ?? L.gross) + " 元" + (L.parking ? "（含停車補助）" : "") + "</small>" + (Number.isFinite(L.afterPremium) ? "<small>扣保費後試算 " + dollars(L.afterPremium) + " 元</small>" : "") + '</span><button data-act="history">查看已存試算</button></div>' : "";
   }
   var rowKey = (r) => r.key === "med" ? "med-" + Object.entries(info.people).find(([, a]) => a === r.doctor)?.[0] : r.key;
   function entry(key, title, example) {
@@ -457,7 +462,7 @@
     renderReport();
   }
   function sameTotals(a, b) {
-    return ["gross", "parking", "payable"].every((k) => a[k] === b[k]);
+    return ["gross", "parking", "payable", "insurance", "labor", "afterPremium"].every((k) => a[k] === b[k]);
   }
   function signalUpdate() {
     try {
@@ -511,25 +516,29 @@
     const portrait = names.map((name, i) => [name, ...rows.map((r) => r[i + 1])]);
     return '<div class="shift-wide">' + grid(["班別", ...names], rows, "compact") + '</div><div class="shift-phone">' + grid(["班別", ...shifts2.map((k) => k.label)], portrait, "compact") + "</div>";
   }
+  function premiumText(a) {
+    return "健保 − " + dollars(a.insurance) + " 元　勞保 − " + dollars(a.labor) + " 元<br><b>扣保費後試算 " + dollars(a.afterPremium) + " 元</b>（未計其他個人加扣款）";
+  }
   function displayDetail() {
     const a = report.rows[doctor];
     const sums = [["開診與開單", 0, 2], ["看診抽成", 2, 17], ["醫令加成與倒扣", 17, 30]];
     const lines = sums.map(([title, x, y]) => "<section><h4>" + title + "</h4>" + grid(["項目", "數量", "單價", "金額"], a.lines.slice(x, y).map(([label, q, p, f]) => [esc(label), n(q), typeof p === "number" ? n(p) : esc(p), dollars(f)]), "charges") + "</section>").join("");
-    $("details").innerHTML = '<button class="back-summary" aria-label="返回醫師清單" data-act="summary">返回醫師清單</button><div class="subheading"><div><span class="kicker">個人核對</span><h2>' + esc(a.name) + "　" + dollars(a.payable ?? a.gross) + " 元</h2>" + (a.parking ? "<p>門診與醫令 " + dollars(a.gross) + " 元 ＋ 每月停車補助 " + dollars(a.parking) + " 元</p>" : "") + '</div><label>切換醫師<select id="doctor">' + report.rows.map((v, i) => '<option value="' + i + '"' + (doctor === i ? " selected" : "") + ">" + esc(v.name) + "</option>").join("") + '</select></label></div><div class="proof"><b>人次核對</b><span>卡序 1　' + n(a.first) + "　＋　卡序 2–6　" + n(a.later) + "　－　協助開單　" + n(a.assists) + "　＝　實看　" + n(a.real) + " 人次" + (a.sessions ? "　｜　每診平均 " + (Math.round(a.real * 10 / a.sessions) / 10).toFixed(1) + " 人次" : "") + "</span></div>" + shiftTable(a.shifts) + "<details" + (window.matchMedia("(max-width:900px)").matches ? "" : " open") + '><summary>抽成與倒扣明細</summary><div class="breakdown">' + lines + '</div><p class="note">數量逐筆四捨五入後計薪。傷科處理原數量四捨五入為 ' + n(a.uncapped) + "，計薪 " + n(a.lines[18][1]) + "。E1MCSS 已併入高度複雜性傷科。</p>" + (a.tiers ? '<p class="note">自費傷科　' + a.tiers.map(([q, p], k) => n([1200, 1800, 2e3][k]) + " 元 × " + n(q) + " 人次 × " + n(p) + "%").join("、") + "</p>" : "") + "</details><details><summary>逐診明細　" + a.detail.length + " 個時段</summary>" + grid(["日期", "班別", "初診", "複診", "人次", "排班", "分類"], a.detail.map(([day, s, f, v, k, code]) => [report.ym.slice(5) + " / " + String(day).padStart(2, "0"), "早午晚"[s] + "診", n(f), n(v), n(f + v), esc(code), esc(k)]), "compact") + "</details><details><summary>醫令數量核對　" + a.units.length + " 筆計薪來源</summary>" + grid(["代碼或歸類", "項目", "原始數量", "四捨五入"], a.units.map(([c, l, r, q]) => [esc(c), esc(l), esc(r), n(q)]), "compact") + '<p class="note">共讀取 ' + n(a.n) + " 筆醫令。一般針灸處理、配合埋線治療次數、預開單及指定的三種藥錠不另計抽成。</p></details>";
+    $("details").innerHTML = '<button class="back-summary" aria-label="返回醫師清單" data-act="summary">返回醫師清單</button><div class="subheading"><div><span class="kicker">個人核對</span><h2>' + esc(a.name) + "　" + dollars(a.payable ?? a.gross) + " 元</h2>" + (a.parking ? "<p>門診與醫令 " + dollars(a.gross) + " 元 ＋ 每月停車補助 " + dollars(a.parking) + " 元</p>" : "") + (Number.isFinite(a.afterPremium) ? "<p>" + premiumText(a) + "</p>" : "") + '</div><label>切換醫師<select id="doctor">' + report.rows.map((v, i) => '<option value="' + i + '"' + (doctor === i ? " selected" : "") + ">" + esc(v.name) + "</option>").join("") + '</select></label></div><div class="proof"><b>人次核對</b><span>卡序 1　' + n(a.first) + "　＋　卡序 2–6　" + n(a.later) + "　－　協助開單　" + n(a.assists) + "　＝　實看　" + n(a.real) + " 人次" + (a.sessions ? "　｜　每診平均 " + (Math.round(a.real * 10 / a.sessions) / 10).toFixed(1) + " 人次" : "") + "</span></div>" + shiftTable(a.shifts) + "<details" + (window.matchMedia("(max-width:900px)").matches ? "" : " open") + '><summary>抽成與倒扣明細</summary><div class="breakdown">' + lines + '</div><p class="note">數量逐筆四捨五入後計薪。傷科處理原數量四捨五入為 ' + n(a.uncapped) + "，計薪 " + n(a.lines[18][1]) + "。E1MCSS 已併入高度複雜性傷科。</p>" + (a.tiers ? '<p class="note">自費傷科　' + a.tiers.map(([q, p], k) => n([1200, 1800, 2e3][k]) + " 元 × " + n(q) + " 人次 × " + n(p) + "%").join("、") + "</p>" : "") + "</details><details><summary>逐診明細　" + a.detail.length + " 個時段</summary>" + grid(["日期", "班別", "初診", "複診", "人次", "排班", "分類"], a.detail.map(([day, s, f, v, k, code]) => [report.ym.slice(5) + " / " + String(day).padStart(2, "0"), "早午晚"[s] + "診", n(f), n(v), n(f + v), esc(code), esc(k)]), "compact") + "</details><details><summary>醫令數量核對　" + a.units.length + " 筆計薪來源</summary>" + grid(["代碼或歸類", "項目", "原始數量", "四捨五入"], a.units.map(([c, l, r, q]) => [esc(c), esc(l), esc(r), n(q)]), "compact") + '<p class="note">共讀取 ' + n(a.n) + " 筆醫令。一般針灸處理、配合埋線治療次數、預開單及指定的三種藥錠不另計抽成。</p></details>";
   }
   function summaryCards(rows) {
-    const names = rows.map((r, i) => '<button data-person="' + i + '"><strong>' + esc(r.name) + "</strong><b>" + dollars(r.payable ?? r.gross) + " 元</b><small>" + n(r.sessions) + " 節 · 實看 " + n(r.real) + " 人次 · 開單 " + n(r.assists) + " 人次</small>" + caret + "</button>").join("");
+    const names = rows.map((r, i) => '<button data-person="' + i + '"><strong>' + esc(r.name) + "</strong><b>" + dollars(r.payable ?? r.gross) + " 元</b><small>" + (Number.isFinite(r.afterPremium) ? "扣保費後 " + dollars(r.afterPremium) + " 元<br>" : "") + n(r.sessions) + " 節 · 實看 " + n(r.real) + " 人次 · 開單 " + n(r.assists) + " 人次</small>" + caret + "</button>").join("");
     return '<div class="result-compact">' + names + '<button class="full" data-act="all-columns" aria-controls="all-columns" aria-expanded="false">展開完整彙總表</button></div>';
   }
   function renderReport() {
     const r = report, t = r.total, last = r.latest, tag = r.warnings.length ? "待核對" : r.complete ? "全月試算" : "期中試算";
-    const cols = (a) => [n(a.sessions), n(a.real), n(a.assists), dollars(a.sessionPay), dollars(a.assistPay), dollars(a.basic), dollars(a.gain), dollars(a.loss), dollars(a.parking ?? 0), "<b>" + dollars(a.payable ?? a.gross) + "</b>"];
-    const table = grid(["醫師", "節數", "實看", "開單", "開診費", "開單抽成", "基本抽成", "醫令加成", "倒扣", "停車補助", "試算合計"], r.rows.map((v, i) => ['<button class="name" data-person="' + i + '">' + esc(v.name) + "</button>", ...cols(v)]), "overview", ["全體合計", ...cols(t)]);
+    const premium = r.rows.some((a) => Number.isFinite(a.afterPremium));
+    const cols = (a) => [n(a.sessions), n(a.real), n(a.assists), dollars(a.sessionPay), dollars(a.assistPay), dollars(a.basic), dollars(a.gain), dollars(a.loss), dollars(a.parking ?? 0), "<b>" + dollars(a.payable ?? a.gross) + "</b>", ...premium ? [Number.isFinite(a.afterPremium) ? "<b>" + dollars(a.afterPremium) + "</b>" : "待核對"] : []];
+    const table = grid(["醫師", "節數", "實看", "開單", "開診費", "開單抽成", "基本抽成", "醫令加成", "倒扣", "停車補助", "試算合計", ...premium ? ["扣保費後"] : []], r.rows.map((v, i) => ['<button class="name" data-person="' + i + '">' + esc(v.name) + "</button>", ...cols(v)]), "overview", ["全體合計", ...cols(t)]);
     const back = '<button data-act="back">' + (files.size ? "返回修改檔案" : "返回上傳報表") + "</button>";
     const welcome = stage === 2 ? '<section class="saved"><div><b>' + done + (r.history ? "已儲存的試算" : r.same ? "這批資料已儲存，沿用原版" : updated ? "已更新管理者總覽" : "已儲存至「月結試算」") + "　／　第 " + n(last.rev) + " 版</b><p>" + esc(last.stamp) + "　未發布薪資或寄信。</p><p>" + (r.warnings.length ? "待核對的試算金額暫不開放查閱。" : "醫師可查看本人當月試算。正式發布後顯示薪資單。") + "</p></div>" + (!r.history ? '<button data-act="history">查看已存試算</button>' : "") + (last.url && /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[\w-]+\/edit#gid=\d+&range=A\d+$/.test(last.url) ? '<a href="' + esc(last.url) + '" target="_blank" rel="noopener noreferrer">開啟試算表</a>' : "") + "</section>" : "";
     const warnings = r.warnings.length ? '<section class="warning"><b>' + (stage === 1 && automatic ? "未自動更新總覽，請先核對" : "請先核對") + "</b><ul>" + r.warnings.map((t2) => "<li>" + esc(t2) + "</li>").join("") + "</ul>" + (stage === 1 ? "更正報表後再上傳，或手動儲存為待核對紀錄。" : "這批資料仍有待核對項目。") + "請勿作為正式薪資。</section>" : "";
     const metrics = [["開診節數", t.sessions, "節"], ["實際看診", t.real, "人次"], ["協助開單", t.assists, "人次"], ["醫令筆數", t.n, "筆"]];
-    const status = '<section class="reportTop"><div><span class="chip">' + tag + "</span><small>" + r.ym + "-01 至 " + r.through + "</small><h2>" + dollars(t.payable ?? t.gross) + " <span>元</span></h2>" + (t.parking ? "<small>門診與醫令 " + dollars(t.gross) + " 元 ＋ 停車補助 " + dollars(t.parking) + " 元</small><br>" : "") + '<small>未扣健保、勞保及其他個人款項</small></div><div class="metrics">' + metrics.map(([k, v, u]) => "<span>" + k + "<strong>" + n(v) + " <small>" + u + "</small></strong></span>").join("") + "</div></section>";
+    const status = '<section class="reportTop"><div><span class="chip">' + tag + "</span><small>" + r.ym + "-01 至 " + r.through + "</small><h2>" + dollars(t.payable ?? t.gross) + " <span>元</span></h2>" + (t.parking ? "<small>門診與醫令 " + dollars(t.gross) + " 元 ＋ 停車補助 " + dollars(t.parking) + " 元</small><br>" : "") + "<small>" + (Number.isFinite(t.afterPremium) ? premiumText(t) : "合計未扣健保、勞保及其他個人款項") + '</small></div><div class="metrics">' + metrics.map(([k, v, u]) => "<span>" + k + "<strong>" + n(v) + " <small>" + u + "</small></strong></span>").join("") + "</div></section>";
     const save = unverified ? '<div class="next"><b>尚未核實儲存結果</b><button data-act="history">查看已存試算</button></div>' : stage === 1 ? '<div class="saveBox"><label><input type="checkbox" id="confirm"><span>已核對統計期間、人次、計薪數量與金額。' + (r.warnings.length ? "這批只存為待核對。" : !r.complete ? "這批僅存為期中試算。" : "本次僅儲存試算。") + (r.previous ? "同月資料會另存第 " + (r.previous + 1) + " 版。" : "") + '</span></label><button class="solid" data-act="save" disabled>儲存至試算表</button></div>' : '<div class="next"><b>後續作業</b><p>' + (r.warnings.length ? "請核對提示項目，再重新匯入整批報表。" : !r.complete ? "更新時請再次上傳月初至新截止日的整批報表。新試算會取代總覽上的舊數字，不會重複加總。" : "到薪資簿總覽選「核對全月試算」，逐位核對出診、停車補助、健保、勞保及其他加扣款後再存草稿。") + '</p><a href="../signin/">前往薪資簿</a>' + (files.size ? '<button data-act="next-batch">清空並上傳下一批</button>' : "") + "</div>";
     shell(welcome + status + warnings + '<section class="panel results" id="summary" tabindex="-1"><div class="subheading"><div><h2>醫師試算彙總</h2><p>點選姓名核對個別項目。金額單位為新臺幣。</p></div><div class="actions">' + back + '<button data-act="download">下載 Excel</button></div></div>' + summaryCards(r.rows) + '<div id="all-columns">' + table + '</div><div class="balance">卡序合計 ' + n(t.raw) + "　−　協助開單 " + n(t.assists) + "　＝　實看 " + n(t.real) + " 人次　<span>差額 " + n(t.raw - t.assists - t.real) + '</span></div></section><section class="panel" id="details"></section>' + save);
     displayDetail();
