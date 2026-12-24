@@ -700,7 +700,7 @@ article:not(.login):has(.commission-layout){background:linear-gradient(#f9faf5,#
 .c-tools{margin:4px 2px 6px;min-height:46px;font-size:16px;flex-wrap:wrap}
 .c-tools label,.expand-all{cursor:pointer;font:550 1em/1.4 var(--c-font);color:#304e45;min-height:44px;position:relative;padding:0;gap:9px}
 .c-tools .show-zero{opacity:0;position:absolute;inset:0 auto 0 0;cursor:pointer;width:44px;height:44px;margin:0}
-.c-switch{display:block;width:39px;height:24px;border-radius:20px;background:#74867f;padding:3px}
+.c-switch{display:block;width:39px;height:24px;border-radius:20px;background:#74867f;padding:3px;pointer-events:none}
 .c-switch:before{content:"";display:block;width:18px;height:18px;border-radius:50%;background:white;box-shadow:0 1px 2px #0002}
 .show-zero:checked+.c-switch{background:#00705b}
 .show-zero:checked+.c-switch:before{transform:translateX(15px)}
@@ -730,6 +730,12 @@ article:not(.login):has(.commission-layout){background:linear-gradient(#f9faf5,#
 .commission-line+.commission-line{border-top:1px solid var(--c-border)}
 .c-line{display:grid;grid-template-columns:minmax(0,1fr) max-content;column-gap:9px;row-gap:8px;align-items:center}
 .c-line strong{min-width:0;font-size:var(--name-size);line-height:1.36;overflow-wrap:anywhere;letter-spacing:.008em}
+.c-service{display:inline-block;max-width:100%;text-wrap:balance}
+.c-share{display:inline-block;white-space:nowrap;font-size:.94em;letter-spacing:0;color:#135e52}
+.c-service+.c-share{margin-inline-start:.12em}
+.c-omitted{display:none}
+.include-zero .c-omitted{display:flex;align-items:baseline;justify-content:space-between;gap:4px 10px;flex-wrap:wrap;margin:0 var(--pad-x);border-top:1px solid var(--c-border);padding:11px 0;color:#4f625e;font-size:15px;line-height:1.45}
+.c-omitted strong{font-size:var(--name-size)}
 .c-line b{grid-column:2;grid-row:1;font-size:var(--value-size);color:var(--c-jade);text-align:right}
 .commission-line.negative .c-line b{color:var(--c-red)}
 .c-calc{display:grid;grid-column:1/-1;grid-row:2;grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr);align-items:center}

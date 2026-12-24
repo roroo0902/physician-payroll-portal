@@ -922,6 +922,18 @@ function commissionMoney(n){
 function commissionSum(lines){
  return lines.reduce((s,l)=>s+Math.round(l.amount*100),0)/100
 }
+// Presentation only. The saved unit price already includes the commission.
+const selfPayShares={'自費中藥':15,'自費針灸':50,'穴位埋線':25,'減重處方':10,'減重藥錠':10}
+function commissionName(label,price){
+ const normalized=label.normalize('NFKC').replace(/\s+/g,'')
+ const match=normalized.match(/^([^()]+)(?:\((\d+(?:\.\d+)?)元(?:\/天)?\))?(?:\((\d+(?:\.\d+)?)%\))?$/)
+ if(!match||!Object.hasOwn(selfPayShares,match[1]))return esc(label)
+ const [,name,base,printed]=match,share=selfPayShares[name]
+ // Keep a different historical agreement or a conflicting original fee intact.
+ if(printed&&Number(printed)!==share)return esc(label)
+ if(base&&Number.isFinite(price)&&Math.abs(Number(base)*share-price*100)>.001)return esc(label)
+ return '<span class="c-service">'+esc(name)+'</span><span class="c-share">('+share+'%)</span>'
+}
 function trialCommission(t){
  if(!t.commission)return ''
  const {lines,uncapped,tiers}=t.commission
@@ -933,7 +945,8 @@ function trialCommission(t){
    j===17?'內針 '+count(t.both)+' 人次，'+(n?'超過 '+count(t.both-n)+' 人次的部分倒扣':'本月未超額'):''
   return {label:label.split('（')[0],n,price,amount,unit,hint,tiers:j===28?tiers:null,j,card:j>=2&&j<17?(j<10?'1':'2–6'):''}
  })
- const groups=[items.slice(0,2),items.slice(2,17),items.slice(18,24),items.slice(24),[items[17]]]
+ const selfPay=[items[24],items[27],items[25],items[26],...items.slice(28)]
+ const groups=[items.slice(0,2),items.slice(2,17),items.slice(18,24),selfPay,[items[17]]]
  if(commissionSum(items)!==t.gross)return note('抽成細項待核對')
  return commissionBook(groups,t.gross,false)
 }
@@ -952,7 +965,7 @@ function recordedCommission(record){
     /^(純藥|傷藥|針藥|脫藥|針傷|純針|純傷|傷\(|門診)/.test(title)?1:5
   const card=group!==1?'':/(\(2[-–~]6\)|卡序2[-–~]6)/.test(title)?'2–6':/(\(1\)|卡序1)|^純藥/.test(title)?'1':''
   const unit=/^開診/.test(title)?'節':/^整合醫療/.test(title)?'單位':/^穴位埋線/.test(title)?'隻':
-   /^(自費中藥|減重處方)/.test(title)?'天':/^([中高]度複雜|自費針灸)/.test(title)?'次':group===5?'':'人次'
+   /^(自費中藥|減重處方|減重藥錠)/.test(title)?'天':/^([中高]度複雜|自費針灸)/.test(title)?'次':group===5?'':'人次'
   const name=card?label.replace(/（(?:1|2–6)）$/,''):label
   groups[group].push({label:name,n,price,amount,unit,card,j})
  }
@@ -1008,7 +1021,7 @@ function commissionBook(groups,total,recorded){
   const op=numeric&&Number.isFinite(price)?'×':'·'
   const split=(tiers||[]).map(([q,p,share,fee])=>'<div class="tier"><span><span class="t-qty">'+count(q)+' 人次</span> × <span class="t-rate">'+money(p)+'</span> × '+count(share)+'%</span><b>'+money(fee)+'</b></div>').join('')
   return '<div data-item="'+j+'" class="commission-line'+(isZero(l)?' empty-item':'')+(amount<0?' negative':'')+(!numeric||graded?' text-value':'')+'">'+
-   '<div class="c-line"><strong>'+esc(label)+'</strong><div class="c-calc">'+q+'<span class="c-times">'+op+'</span>'+r+'</div><b>'+money(amount)+'</b></div>'+
+   '<div class="c-line"><strong>'+commissionName(label,price)+'</strong><div class="c-calc">'+q+'<span class="c-times">'+op+'</span>'+r+'</div><b>'+money(amount)+'</b></div>'+
    (hint?'<div class="c-hint">'+icon('info')+'<span>'+esc(hint)+'</span></div>':'')+split+'</div>'
  }
  function renderLines(list,visits=false){
@@ -1028,8 +1041,11 @@ function commissionBook(groups,total,recorded){
   const lines=groups[k]
   if(!lines?.length)return ''
   const detail=k===1?['1','2–6',''].map(s=>card(lines,s)).join(''):renderLines(lines)
+  // The monthly import excludes tablet orders. A reference is not a payroll row.
+  const omitted=k===3&&!recorded&&!lines.some(l=>l.label.startsWith('減重藥錠'))?
+   '<div class="c-omitted"><strong>'+commissionName('減重藥錠')+'</strong><span>未列入本月試算</span></div>':''
   const sub=commissionSum(lines)
-  return '<details class="g g'+k+(sub<0?' negative':'')+'" open><summary>'+icon('right')+'<strong>'+names[k]+'</strong><b>'+money(sub)+'</b></summary><div class="group-content">'+detail+'</div></details>'
+  return '<details class="g g'+k+(sub<0?' negative':'')+'" open><summary>'+icon('right')+'<strong>'+names[k]+'</strong><b>'+money(sub)+'</b></summary><div class="group-content">'+detail+omitted+'</div></details>'
  }
  const contents=[[0,1],[2,3,4,5]].map(keys=>'<div class="stack">'+keys.map(group).join('')+'</div>').join('')
  const sum='<div class="commission-total"><span>'+(recorded?'原單項目小計':'門診與醫令小計')+'</span><b>'+money(total)+'</b></div>'
