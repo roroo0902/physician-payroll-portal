@@ -196,7 +196,7 @@
       p += 46 + u.getUint16(p + 28, true) + u.getUint16(p + 30, true) + u.getUint16(p + 32, true);
     }
   }
-  function parseReport(X2, bytes, file, ym, forced = "") {
+  function parseReport(X2, bytes, file, ym, forced = "", allowPreview = false) {
     const ext = file.split(".").at(-1).toLowerCase();
     check(["xls", "xlsx", "ods"].includes(ext), "只接受 .xls、.xlsx、.ods 報表檔案");
     check(/^20\d\d-(?:0[1-9]|1[012])$/.test(ym), "請選擇薪資月份");
@@ -227,7 +227,10 @@
         r.exportStamp = date;
       } else {
         check(date.slice(0, 7) === ym, "檔名月份與薪資月份不一致");
-        if (r.through) check(date === r.through, "檔名日期與報表截止日不一致");
+        if (r.through && date !== r.through) {
+          check(allowPreview, "檔名日期與報表截止日不一致");
+          r.conflict = date;
+        }
         if (r.key === "monthly") r.monthStamp = date;
       }
     }
@@ -258,7 +261,7 @@
   self.onmessage = (e) => {
     const { action, bytes, filename, ym, slot, report } = e.data;
     try {
-      if (action === "parse") return self.postMessage({ ok: true, value: parseReport(X, new Uint8Array(bytes), filename, ym, slot) });
+      if (action === "parse") return self.postMessage({ ok: true, value: parseReport(X, new Uint8Array(bytes), filename, ym, slot, true) });
       if (action === "export") {
         const x = exportBook(report);
         return self.postMessage({ ok: true, value: x }, [x]);

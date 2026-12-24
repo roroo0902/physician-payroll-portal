@@ -122,6 +122,7 @@
     check(names.length > 0 && new Set(names).size === names.length, "請核對醫師名冊");
     for (const r of reports) {
       check(r.ym === ym2, "請核對月份");
+      check(!r.conflict, "檔名日期與報表截止日不一致，僅可試看");
       if (r.key === "med") {
         check(names.includes(r.doctor), r.doctor + " 不在本月醫師名冊");
         check(!med.has(r.doctor), r.doctor + " 醫令重複");
@@ -209,6 +210,63 @@
     return r;
   }
 
+  // web/quick.mjs
+  function makeSample(files2, tiers2, people, ym2, asOf, includeLater2) {
+    const monthly = files2.get("monthly"), schedule = files2.get("schedule");
+    const doctors = Object.entries(people).map(([id2, name]) => {
+      const key = "med-" + id2, m = files2.get(key);
+      const cards = shifts.map((k) => {
+        const f = files2.get(k);
+        return f ? { through: f.through, counts: f.rows[name] } : null;
+      });
+      const med = m ? { through: m.through, n: m.n, orders: m.orders } : null;
+      if (med && tiers2.has(key)) med.tiers = tiers2.get(key).map((t) => t.map(Number));
+      return { id: id2, schedule: schedule?.rows[name] ?? null, pairs: monthly?.rows[name] ?? null, cards, med };
+    });
+    return { ym: ym2, asOf, monthlyThrough: monthly?.monthStamp ?? null, includeLater: includeLater2, doctors };
+  }
+  function progressState(files2, tiers2, info2, ym2, chosen2) {
+    const [y, m] = ym2.split("-").map(Number), end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    const cap = info2.today < end ? info2.today : end;
+    const all = [...files2.values()];
+    const periods = [...new Set(all.map((f) => f.through || f.monthStamp).filter(Boolean))].sort();
+    const latest = periods.at(-1), conflict = all.some((f) => f.conflict);
+    const asOf = chosen2 ?? (latest && latest < cap ? latest : cap);
+    const valid = !!asOf && asOf >= ym2 + "-01" && asOf <= cap;
+    const later = all.some((f) => f.through > asOf);
+    const matching = periods.length === 1 && !conflict;
+    const outside = all.some((f) => f.exportStamp) && latest !== end;
+    const older = latest < info2.latest?.through;
+    const ready = files2.size === Object.keys(info2.people).length + 5;
+    const completeTiers = [...tiers2].every(([key, values]) => {
+      const count = files2.get(key).orders.reduce((n2, [code, q]) => n2 + (code === "SELF" ? Math.round(q) : 0), 0);
+      return values.every(([q, p]) => Number.isInteger(+q) && +q >= 0 && +p >= 0 && +p <= 100 && Math.round(+p * 100) / 100 === +p && (!+q || +p > 0)) && values.reduce((n2, [q]) => n2 + +q, 0) === count;
+    });
+    const canCheck = ready && valid && matching && !outside && !older && latest === asOf && completeTiers;
+    return { asOf, cap, valid, periods, later, conflict, matching, outside, older, ready, completeTiers, canCheck };
+  }
+  function checkedQuick(x, sample, people) {
+    const fail2 = () => {
+      throw Error("無法核對試看結果，請重新選取報表。");
+    };
+    const cents = (v) => Math.round(v * 100);
+    const sum = (a) => a.some(Number.isFinite) ? a.filter(Number.isFinite).reduce((t, v) => t + cents(v), 0) / 100 : null;
+    const money = (v) => Number.isFinite(v) && Math.abs(v) <= 1e8 && v === cents(v) / 100;
+    const sent = sample.doctors.filter((d) => d.med || d.schedule || d.pairs || d.cards.some(Boolean));
+    if (x?.previewOnly !== true || x.ym !== sample.ym || x.asOf !== sample.asOf || x.includeLater !== sample.includeLater || !Array.isArray(x.rows) || !sent.length || x.rows.length !== sent.length || x.digest || x.latest) fail2();
+    for (const d of sent) {
+      const r = x.rows.find((v) => v?.id === d.id);
+      const hasVisits = !!(d.pairs && r?.scheduleSource);
+      const through = d.pairs ? sample.monthlyThrough && sample.monthlyThrough < sample.asOf ? sample.monthlyThrough : sample.asOf : null;
+      const until = (date) => date <= sample.asOf ? date : sample.includeLater ? sample.asOf : null;
+      if (!r || r.name !== people[d.id] || !Array.isArray(r.notes) || !Array.isArray(r.cards) || r.cards.length !== 3 || r.visitsThrough !== through || (d.schedule ? r.scheduleSource !== "file" : r.scheduleSource !== null && (!d.pairs || r.scheduleSource !== "book")) || (hasVisits ? ![r.sessionPay, r.assistPay].every(money) : r.sessionPay !== null || r.assistPay !== null) || !r.cards.every((c, j) => c && c.through === (d.cards[j]?.through ?? null) && (c.amount === null || hasVisits && d.cards[j] && money(c.amount) && c.cutoff && c.cutoff === until(c.through) && c.cutoff <= through)) || r.loss !== null !== r.cards.every((c) => money(c.amount) && c.cutoff === r.cards[0].cutoff) || r.medThrough !== (d.med?.through ?? null) || (!d.med || !until(r.medThrough)) && r.gain !== null || ![r.sessionPay, r.assistPay, r.basic, r.loss, r.gain, r.insurance, r.labor, r.known, r.afterPremium].every((v) => v === null || money(v)) || !money(r.parking) || r.basic !== sum(r.cards.map((c) => c.amount))) fail2();
+      const fees = sum([r.sessionPay, r.assistPay, r.basic, r.loss, r.gain]);
+      if (r.known !== (fees === null ? null : sum([fees, r.parking])) || r.afterPremium !== ([r.known, r.insurance, r.labor].every(money) ? sum([r.known, -r.insurance, -r.labor]) : null)) fail2();
+    }
+    if (x.total !== sum(x.rows.map((r) => r.known)) || x.afterPremium !== (x.rows.some((r) => r.known !== null && r.afterPremium === null) ? null : sum(x.rows.map((r) => r.afterPremium)))) fail2();
+    return x;
+  }
+
   // web/close.mjs
   var $ = (id2) => document.getElementById(id2);
   var content = $("content");
@@ -240,6 +298,8 @@
   var automatic = true;
   var updated = false;
   var unverified = false;
+  var chosen = null;
+  var includeLater = false;
   function showError(m) {
     notice.textContent = m;
     notice.hidden = !m;
@@ -266,6 +326,8 @@
     }
   }
   function wipe() {
+    chosen = null;
+    includeLater = false;
     batch = report = pending = null;
     files.clear();
     tiers.clear();
@@ -303,7 +365,7 @@
   }
   function job(data) {
     return new Promise((yes, no) => {
-      const w = worker || (worker = new Worker("reader.js?v=8338798e9d84"));
+      const w = worker || (worker = new Worker("reader.js?v=737e6af07eab"));
       function finish() {
         clearTimeout(timer);
         abortJob = null;
@@ -334,8 +396,8 @@
     }
     return '<label class="month">薪資月份<select id="period" ' + (stage ? "disabled" : "") + ">" + opts.join("") + "</select></label>";
   };
-  function shell(body) {
-    content.innerHTML = '<div class="heading"><div><span class="kicker">管理者專區</span><h1>行政月結</h1></div>' + monthSelect() + '</div><ol class="steps">' + steps.map((t, i) => '<li class="' + (stage >= i ? "reached" : "") + '" ' + (stage === i ? 'aria-current="step"' : "") + "><span>" + (stage > i ? done : i + 1) + "</span>" + t + "</li>").join("") + "</ol>" + body;
+  function shell(body, route = steps) {
+    content.innerHTML = '<div class="heading"><div><span class="kicker">管理者專區</span><h1>行政月結</h1></div>' + monthSelect() + '</div><ol class="steps">' + route.map((t, i) => '<li class="' + (stage >= i ? "reached" : "") + '" ' + (stage === i ? 'aria-current="step"' : "") + "><span>" + (stage > i ? done : i + 1) + "</span>" + t + "</li>").join("") + "</ol>" + body;
   }
   function currentHistory() {
     const L = info.latest;
@@ -344,7 +406,8 @@
   var rowKey = (r) => r.key === "med" ? "med-" + Object.entries(info.people).find(([, a]) => a === r.doctor)?.[0] : r.key;
   function entry(key, title, example) {
     const file = files.get(key);
-    return '<div class="fileRow ' + (file ? "filled" : "") + '"><span class="flag">' + (file ? done : "") + '</span><div class="grow"><b>' + esc(title) + "</b><small>" + esc(file ? file.file + (file.n !== void 0 ? "　·　" + n(file.n) + " 筆" : "") : example) + '</small></div><button class="small" data-pick="' + key + '" aria-label="' + (file ? "更換" : "選擇") + esc(title) + '">' + (file ? "更換" : "選檔") + "</button>" + (file ? '<button class="remove" data-clear="' + key + '" aria-label="移除' + esc(title) + '" title="移除' + esc(title) + '">×</button>' : "") + "</div>";
+    const stamp = file?.through || file?.monthStamp;
+    return '<div class="fileRow ' + (file ? "filled" : "") + '"><span class="flag">' + (file ? done : "") + '</span><div class="grow"><b>' + esc(title) + "</b><small>" + esc(file ? file.file + (file.n !== void 0 ? "　·　" + n(file.n) + " 筆" : "") : example) + "</small>" + (stamp ? '<small class="file-date">' + (file.through ? "統計至 " : "月報檔名 ") + esc(stamp) + (file.conflict ? "（與檔名日期不同）" : "") + "</small>" : "") + '</div><button class="small" data-pick="' + key + '" aria-label="' + (file ? "更換" : "選擇") + esc(title) + '">' + (file ? "更換" : "選檔") + "</button>" + (file ? '<button class="remove" data-clear="' + key + '" aria-label="移除' + esc(title) + '" title="移除' + esc(title) + '">×</button>' : "") + "</div>";
   }
   function section(order, title, explain, rows) {
     return '<section class="group"><div class="groupHead"><h3><small>' + order + "</small>" + title + "</h3><span>" + explain + "</span></div>" + rows + "</section>";
@@ -370,24 +433,48 @@
   }
   var accept = 'accept=".xls,.ods,.xlsx"';
   function updateHelp() {
-    return tiers.size ? "有自費傷科，請先核對各級人次與比例，再手動儲存本批試算。核對通過後，醫師可查看本人當月試算。" : automatic ? "報表收齊並通過核對後自動儲存。醫師可查看本人當月試算，不會發布正式薪資或寄信。" : "預覽僅供管理者查看。儲存並通過核對後，醫師可查看本人當月試算。";
+    return tiers.size ? "自費傷科人次可稍後補。確認分級與比例後，這批需手動儲存。" : automatic ? "資料齊全、日期一致且通過核對後會自動儲存。若只想試看，請先取消勾選。" : "目前只供管理者試看。儲存並通過核對後，醫師才會看到更新。";
+  }
+  function refreshProgress() {
+    const s = progressState(files, tiers, info, ym, chosen);
+    const quick = content.querySelector("[data-act=quick]"), start = content.querySelector("[data-act=preview]");
+    const later = s.later && s.asOf === info.today;
+    if (!later) includeLater = false;
+    $("include-later").checked = includeLater;
+    $("later-wrap").hidden = !later;
+    quick.disabled = !s.valid || !files.size;
+    quick.classList.toggle("solid", !s.canCheck);
+    start.disabled = !s.canCheck;
+    start.hidden = !s.canCheck;
+    start.innerHTML = (automatic && !tiers.size ? "核對並更新試算" : "開始試算") + caret;
+    const reasons = [];
+    if (!s.valid) reasons.push("請選擇本月 1 日至 " + s.cap + " 之間的日期。");
+    else {
+      if (s.periods.length > 1) reasons.push("截止日不同，各項按各自日期試看。");
+      if (s.conflict) reasons.push("檔名與表內日期不同，依表內日期試看。");
+      if (s.later && !includeLater) reasons.push("超過試看日的卡序、醫令無法按日拆分，暫不列入。");
+      if (s.outside) reasons.push("次月匯出的報表需核對全月資料才能儲存。");
+      if (s.older) reasons.push("早於已存版本，可試看並保留原版。");
+      if (!s.completeTiers) reasons.push("自費傷科可稍後再填，未分配的部分暫不列入。");
+    }
+    const msg = $("quick-message");
+    msg.textContent = reasons.join("");
+    msg.hidden = !reasons.length;
   }
   function renderFiles() {
     stage = 0;
     const people = Object.entries(info.people), size = people.length + 5, ready = files.size === size, med = Array.from(files.values()).filter((f) => f.key === "med");
-    const periods = Array.from(new Set(Array.from(files.values()).map((f) => f.through || f.monthStamp).filter(Boolean)));
     const [yy, mm] = ym.split("-").map(Number), end = new Date(Date.UTC(yy, mm, 0)).getUTCDate(), mark = String(yy - 1911) + ym.slice(5) + end;
-    const following = Array.from(files.values()).some((f) => f.exportStamp);
-    const mismatch = periods.length > 1, through = periods[0];
-    const cutoffIssue = following && through && through !== ym + "-" + end;
     const list = section("01", "門診時刻表", "核對整月實際排班", entry("schedule", "全院班表", "DRSCH_" + mark + ".ods")) + section("02", "就診月報", "按日及班別區分初診、複診", entry("monthly", "全部醫師", "month_" + mark + ".xls")) + section("03", "卡序與科別", "早、午、晚各一份", shifts.map((k) => entry(k, labels[k], "全部醫師_" + mark + labels[k] + ".xls")).join("")) + section("04", "醫令清單", "含小計與總計，每人一份", people.map(([id2, name]) => entry("med-" + id2, name, "MedRep1_" + mark + name + ".xls")).join("")) + serviceTiers();
-    const header = '<label class="auto-update"><input type="checkbox" id="automatic" ' + (automatic ? "checked" : "") + '><span><b>上傳後自動更新薪資總覽</b><small id="auto-help">' + updateHelp() + '</small></span></label><div class="drop" id="drop"><span class="uploadIcon">' + upload + '</span><div class="grow"><b>拖曳報表到這裡</b><small>支援 XLS、ODS、XLSX，每份限 5 MB。可分批加入。</small></div><button class="solid" data-act="pick">一次選取全部檔案</button></div><input type="file" id="allFiles" multiple hidden ' + accept + '><input type="file" id="oneFile" hidden ' + accept + ">";
+    const header = '<label class="auto-update"><input type="checkbox" id="automatic" ' + (automatic ? "checked" : "") + '><span><b>上傳後自動更新薪資總覽</b><small id="auto-help">' + updateHelp() + '</small></span></label><div class="drop" id="drop"><span class="uploadIcon">' + upload + '</span><div class="grow"><b>選 1 份就能試看，不必等月底</b><small>可拖曳或分批加入 XLS、ODS、XLSX，每份限 5 MB。</small></div><button class="solid" data-act="pick">選擇報表（可多選）</button></div><input type="file" id="allFiles" multiple hidden ' + accept + '><input type="file" id="oneFile" hidden ' + accept + ">";
     const missing = ["schedule", "monthly", ...shifts].filter((k) => !files.has(k)).map((k) => labels[k]);
     const names = people.filter(([id2]) => !files.has("med-" + id2)).map(([, name]) => name);
     if (names.length) missing.push("醫令清單（" + names.join("、") + "）");
-    const right = '<aside id="progress" tabindex="-1"><section class="panel status"><div class="count"><h2>報表進度</h2><strong>' + files.size + " / " + size + '</strong></div><progress value="' + files.size + '" max="' + size + '"></progress><dl><dt>統計起日</dt><dd>' + ym + "-01</dd><dt>截止日</dt><dd>" + esc(mismatch ? "日期不一致" : through || "待讀取") + "</dd><dt>醫令清單</dt><dd>" + med.length + " / " + people.length + " 人</dd></dl>" + (mismatch ? '<p class="warning">報表的截止日不同，請核對 ' + esc(periods.join("、")) + "。</p>" : ready ? '<p class="ready">' + (through?.endsWith("-" + end) ? "已收齊全月報表，請核對最後一診。" : "期中資料僅供試算，月底請換用全月報表。") + "</p>" : '<div class="missing"><b>尚缺資料</b><p>' + esc(missing.join("、")) + "</p></div>") + (following ? '<p class="' + (cutoffIssue ? "warning" : "note") + '">有檔名標示次月匯出日期。請確認是 ' + ym + " 的全月報表，統計須到 " + end + " 日。</p>" : "") + (ready && tiers.size ? '<p class="note">請先填妥自費傷科人次及比例，再按下方按鈕。</p>' : "") + '<button class="solid full" data-act="preview" ' + (!ready || mismatch || cutoffIssue ? "disabled" : "") + ">" + (automatic && !tiers.size ? "核對並更新試算" : "開始試算") + caret + "</button>" + (files.size ? '<button class="clear" data-act="reset">清空本次選檔</button>' : "") + "</section>" + currentHistory() + profileList(people) + '<details class="tips"><summary>匯出前核對</summary><p>從當月 1 日起算，三份卡序與醫令清單的截止日須一致。月報須包含全院總計。</p><p>卡序檔名請標明早診、午診或晚診，或分別點選對應欄位。若有自費傷科，請備妥級距與抽成比例。</p><p>原始檔留在本機。系統只送出計薪所需的彙總數量和班別資料。</p></details></aside>';
-    const mobileProgress = '<button type="button" class="to-progress" data-act="to-progress">已選 ' + files.size + " / " + size + " 份　" + (ready ? "前往核對進度" : "查看缺少的報表") + caret + "</button>";
+    const s = progressState(files, tiers, info, ym, chosen);
+    const right = '<aside id="progress" tabindex="-1"><section class="panel status"><div class="count"><h2>報表進度</h2><strong>' + files.size + " / " + size + '</strong></div><progress value="' + files.size + '" max="' + size + '"></progress><dl><dt>報表截止日</dt><dd>' + esc(s.periods.map((v) => v.slice(5).replace("-", "/")).join("、") || "待讀取") + "</dd><dt>醫令清單</dt><dd>" + med.length + " / " + people.length + ' 人</dd></dl><label class="as-of">試看到<input type="date" id="as-of" min="' + ym + '-01" max="' + s.cap + '" value="' + esc(s.asOf) + '"></label><p id="quick-message" class="warning" role="status" hidden></p><label id="later-wrap" hidden><input type="checkbox" id="include-later"><span>我已確認日期晚於今天的卡序及醫令只含截至今天的實績，一併試看。</span></label><button class="full" data-act="quick" disabled>試看目前薪資' + caret + '</button><small class="private-note">僅管理者可見，不儲存或更新醫師頁面。</small><button class="solid full" data-act="preview" disabled hidden></button>' + (!ready ? '<details class="missing"><summary>待補 ' + (size - files.size) + " 份，可稍後再加</summary><p>" + esc(missing.join("、")) + "</p></details>" : "") + (files.size ? '<button class="clear" data-act="reset">清空本次選檔</button>' : "") + "</section>" + currentHistory() + profileList(people) + '<details class="tips"><summary>匯出前核對</summary><p>從當月 1 日起算，月報須包含全院總計。日期不同仍可試看，儲存前請統一截止日。</p><p>卡序檔名請標明早診、午診或晚診，或分別點選對應欄位。自費傷科可在儲存前補上級距與比例。</p><p>原始檔留在本機。系統只送出計薪所需的彙總數量和班別資料。</p></details></aside>';
+    const mobileProgress = '<button type="button" class="to-progress" data-act="to-progress">已選 ' + files.size + " / " + size + " 份　" + (files.size ? "前往試看" : "查看報表進度") + caret + "</button>";
     shell('<div class="workspace"><div class="panel upload">' + header + mobileProgress + list + "</div>" + right + "</div>");
+    refreshProgress();
     const drop = $("drop");
     ["dragenter", "dragover"].forEach((name) => drop.addEventListener(name, (e) => {
       e.preventDefault();
@@ -428,6 +515,7 @@
       if (!active) return;
       for (const key of picked) tiers.delete(key);
       files = next;
+      includeLater = false;
       batch = report = pending = null;
       updated = unverified = false;
       renderFiles();
@@ -435,12 +523,50 @@
       if (automatic && !start.disabled && !tiers.size) {
         work("報表已收齊，正在核對各醫師的人次與金額…");
         await preview();
-      } else if (automatic && !start.disabled) {
+      } else if (automatic && tiers.size && files.size === Object.keys(info.people).length + 5) {
         content.querySelector(".tiers")?.scrollIntoView({ block: "center" });
       }
     });
   }
+  var shortDay = (v) => v ? v.slice(5).replace("-", "/") : "";
+  var draftAmount = (v) => Number.isFinite(v) ? dollars(v) + " 元" : "待補";
+  function draftRow(r) {
+    const item = (title, v, help = "") => "<div><dt>" + esc(title) + (help ? "<small>" + esc(help) + "</small>" : "") + "</dt><dd" + (v === null ? ' class="deferred"' : "") + ">" + draftAmount(v) + "</dd></div>";
+    const issues = [];
+    if (!r.scheduleSource) issues.push("班表");
+    if (!r.visitsThrough) issues.push("就診月報");
+    if (r.cards.some((c) => c.amount === null)) issues.push("卡序");
+    if (r.gain === null) issues.push("醫令");
+    if (r.missingTiers) issues.push("自費傷科分級");
+    if (r.insurance === null || r.labor === null) issues.push("保費");
+    const detail = r.scheduleSource === "book" ? "採用薪資簿班表" : r.scheduleSource ? "採用上傳班表" : "請補上班表";
+    const note = r.visitsThrough ? "月報至 " + shortDay(r.visitsThrough) + "，共 " + n(r.raw) + " 人次" : "尚無月報";
+    const estimate = r.sessionPay === null && r.scheduled !== null ? "已排 " + n(r.scheduled) + " 診，按班表估計開診費 " + draftAmount(r.scheduleEstimate) + "，待月報確認，未列入小計。" : "";
+    return '<details class="draft-row"><summary><span><b>' + esc(r.name) + "</b><small>" + esc(issues.length ? "待補或核對 " + issues.join("、") : "已計入各項報表") + "</small></span><span><b>" + draftAmount(r.known) + "</b><small>扣保費後 " + draftAmount(r.afterPremium) + '</small></span></summary><div class="draft-body"><p>' + esc(detail + " · " + note) + "</p>" + [estimate, ...r.notes].filter(Boolean).map((t) => '<p class="draft-alert">' + esc(t) + "</p>").join("") + "<dl>" + item("開診費", r.sessionPay, r.sessions !== null ? n(r.sessions) + " 診" : "須有班表及月報") + item("協助開單費", r.assistPay, r.assists !== null ? n(r.assists) + " 人次" : "須有班表及月報") + r.cards.map((c) => item(
+      c.label + "抽成" + (c.through ? " · " + shortDay(c.through) : ""),
+      c.amount,
+      c.reason + (Number.isFinite(c.reference) ? "，未扣協助開單前約 " + draftAmount(c.reference) + "，未列入" : "")
+    )).join("") + item("倒扣", r.loss, r.loss === null ? "須核對同一天的早、午、晚診卡序" : "") + item("醫令加成" + (r.medThrough ? " · " + shortDay(r.medThrough) : ""), r.gain, r.missingTiers ? "未含待分級的自費傷科" : "") + item("停車補助", r.known === null ? null : r.parking, "全月金額") + item("已知項目小計", r.known) + item("健保", r.insurance === null ? null : -r.insurance, "全月金額") + item("勞保", r.labor === null ? null : -r.labor, "全月金額") + item("扣保費後試算", r.afterPremium) + "</dl></div></details>";
+  }
+  async function quickPreview() {
+    const s = progressState(files, tiers, info, ym, chosen);
+    if (!files.size || !s.valid) throw Error("請選擇至少一份報表和有效的試看日期。");
+    batch = report = pending = null;
+    const sample = makeSample(files, tiers, info.people, ym, s.asOf, includeLater);
+    const x = checkedQuick(await request("quick", { sample }), sample, info.people);
+    const dates = s.periods.map(shortDay).join("、");
+    const count = x.rows.filter((r) => r.known !== null).length;
+    const notices = [];
+    if (s.periods.length > 1) notices.push("各項截止日不同，展開醫師姓名可查看個別日期。");
+    if (s.conflict) notices.push("檔名與表內日期不同，採用表內日期。");
+    if (s.later) notices.push(includeLater ? "依你的確認，日期晚於今天的累計報表已按今日實績列入。" : "超過試看日的卡序及醫令未列入。");
+    if (!count) notices.push("目前資料不足以計算小計，展開姓名查看可用資料與待補項目。");
+    stage = 1;
+    shell('<section id="quick-results"><div class="draft-top"><h2>試看到 ' + esc(x.asOf) + '</h2><button data-act="back">返回補上報表</button></div><div class="draft-total"><div><span>已知項目小計</span><strong>' + draftAmount(x.total) + "</strong></div><div><span>扣保費後試算</span><strong>" + draftAmount(x.afterPremium) + "</strong></div><small>已選 " + files.size + " 份" + (dates ? " · 截止日 " + esc(dates) : "") + " · <span>計入 " + count + " / " + x.rows.length + ' 位醫師</span></small></div><p class="draft-caption">僅管理者可見，未儲存。待補項目與其他個人加扣款未列入。停車補助、健保及勞保按全月計算。</p>' + (notices.length ? '<p class="warning">' + esc(notices.join("")) + "</p>" : "") + '<div class="panel draft-people">' + x.rows.map(draftRow).join("") + "</div></section>", ["上傳報表", "試看目前薪資"]);
+    window.scrollTo(0, 0);
+  }
   async function preview() {
+    if (!progressState(files, tiers, info, ym, chosen).canCheck) throw Error("請先使用「試看目前薪資」。儲存前須補齊報表並統一日期。");
     const b = collect([...files.values()], ym, info.people);
     for (const row of b.doctors) if (tiers.has("med-" + row.id)) row.tiers = tiers.get("med-" + row.id).map((v) => v.map((x) => x === "" ? 0 : Number(x)));
     const result = checkedTrial(await request("preview", { batch: b, profiles: info.profiles }), ym, info.people, b);
@@ -590,6 +716,7 @@
     if (clear) {
       files.delete(clear);
       tiers.delete(clear);
+      includeLater = false;
       report = batch = null;
       showError("");
       renderFiles();
@@ -607,6 +734,7 @@
       renderFiles();
       return;
     }
+    if (act === "quick") return run("正在試算現有報表，不會儲存…", quickPreview);
     if (act === "preview") return run("逐位核對人次、抽成與倒扣…", preview);
     if (act === "history") return run("正在讀取已儲存的試算…", async () => {
       const x = checkedTrial(await request("history"), ym, info.people);
@@ -644,9 +772,17 @@
   });
   content.addEventListener("input", (e) => {
     const field = e.target;
-    if (!active || working || !field.dataset.tier) return;
+    if (!active || working) return;
+    if (field.id === "as-of") {
+      chosen = field.value;
+      includeLater = false;
+      refreshProgress();
+      return;
+    }
+    if (!field.dataset.tier) return;
     const [key, i, k] = field.dataset.tier.split(",");
     tiers.get(key)[i][k] = field.value;
+    refreshProgress();
   });
   content.addEventListener("change", (e) => {
     if (!active || working) return;
@@ -654,8 +790,16 @@
     if (f.id === "automatic") {
       automatic = f.checked;
       $("auto-help").textContent = updateHelp();
-      const start = content.querySelector('[data-act="preview"]');
-      start.innerHTML = (automatic && !tiers.size ? "核對並更新試算" : "開始試算") + caret;
+      refreshProgress();
+    }
+    if (f.id === "include-later") {
+      includeLater = f.checked;
+      refreshProgress();
+    }
+    if (f.id === "as-of") {
+      chosen = f.value;
+      includeLater = false;
+      refreshProgress();
     }
     if (f.id === "confirm") content.querySelector('[data-act="save"]').disabled = !f.checked;
     if (f.id === "doctor") {
