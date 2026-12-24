@@ -588,6 +588,12 @@ const livePayroll=(()=>{
 
 // Markup shared by the live portal and the local demonstration.
 const glyphs={
+  people:'<circle cx="9" cy="7.5" r="3.6"/><path d="M2.5 20v-1a6 6 0 0 1 6-6h1a6 6 0 0 1 6 6v1M16 4.3a3.5 3.5 0 0 1 0 6.6M18 13.7c2.3.8 3.6 2.7 3.6 5.2V20"/>',
+  price:'<path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h7.1a2 2 0 0 1 1.4.59l8.05 8.05a1.95 1.95 0 0 1 0 2.75l-6.66 6.66a1.95 1.95 0 0 1-2.75 0L3.59 13A2 2 0 0 1 3 11.6Z"/><circle cx="8.2" cy="8.2" r="1.4"/>',
+  calendar:'<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M7 3v4m10-4v4M3 10h18m-12 5 2.2 2.2 4.1-4.3"/>',
+  count:'<path d="M4 8h16M3 16h16M10 3 6 21M18 3l-4 18"/>',
+  fold:'<path d="m6 17 6-6 6 6M6 10l6-6 6 6"/>',
+  info:'<circle cx="12" cy="12" r="9.3"/><path d="M12 11v5.2M12 7.5v.1"/>',
   lock:'<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>',
   mail:'<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/>',
   user:'<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/>',
@@ -916,7 +922,7 @@ function commissionMoney(n){
 function commissionSum(lines){
  return lines.reduce((s,l)=>s+Math.round(l.amount*100),0)/100
 }
-function trialCommission(t,expanded=false){
+function trialCommission(t){
  if(!t.commission)return ''
  const {lines,uncapped,tiers}=t.commission
  const count=n=>n.toLocaleString('zh-TW')
@@ -929,7 +935,7 @@ function trialCommission(t,expanded=false){
  })
  const groups=[items.slice(0,2),items.slice(2,17),items.slice(18,24),items.slice(24),[items[17]]]
  if(commissionSum(items)!==t.gross)return note('抽成細項待核對')
- return commissionBook(groups,t.gross,expanded,false)
+ return commissionBook(groups,t.gross,false)
 }
 // Published records can predate the monthly uploader. Preserve the original
 // description and never infer a missing quantity or a historical unit price.
@@ -952,55 +958,93 @@ function recordedCommission(record){
  }
  const lines=groups.flat()
  if(!lines.length||!groups.slice(0,5).some(g=>g.length))return ''
- return commissionBook(groups,commissionSum(lines),false,true)
+ return commissionBook(groups,commissionSum(lines),true)
 }
-function commissionBook(groups,total,expanded,recorded){
+// Reading mode belongs to this login, never to the physician's payroll record.
+let commissionChoice='',commissionViewport
+function applyCommissionReading(book){
+ const mode=commissionChoice||(commissionViewport.matches?'table':'large')
+ book.dataset.reading=mode
+ for(const button of book.querySelectorAll('.c-modes button')){
+  button.setAttribute('aria-pressed',String(button.dataset.view===mode))
+ }
+}
+function bindCommissionReading(book){
+ if(!commissionViewport){
+  commissionViewport=window.matchMedia('(min-width:768px)')
+  commissionViewport.addEventListener('change',()=>{
+   if(!commissionChoice)document.querySelectorAll('.commission-book[data-reading]').forEach(applyCommissionReading)
+  })
+ }
+ for(const button of book.querySelectorAll('.c-modes button')){
+  button.addEventListener('click',()=>{
+   commissionChoice=button.dataset.view
+   applyCommissionReading(book)
+  })
+ }
+ applyCommissionReading(book)
+}
+function commissionBook(groups,total,recorded){
  const names=['開診與協助開單','門診抽成','醫令加成','自費抽成','超額倒扣','原單其他項目']
  const money=commissionMoney,count=n=>n.toLocaleString('zh-TW',{maximumFractionDigits:3})
  const all=groups.flat()
  const title='<div class="book-title">'+h('抽成細項')+'<span class="item-count">'+(recorded?'原單明細':all.length+' 項')+'</span></div>'
  if(hide)return sec(title+'<p class="masked-lines">已隱藏單價及金額，請點選眼睛圖示查看細項。</p>','commission-book masked')
  const isZero=l=>l.n===0&&l.amount===0
- const tools='<div class="c-tools"><label><input type="checkbox" class="show-zero">顯示零數量項目</label><button type="button" class="expand-all">'+(expanded?'全部收合':'全部展開')+'</button></div>'
+ const modes='<div class="c-modes" role="group" aria-label="閱讀方式"><button type="button" data-view="large">大字</button><button type="button" data-view="table">表格</button></div>'
+ const tools='<div class="c-top">'+title+modes+'</div><div class="c-tools"><label><input type="checkbox" class="show-zero"><span class="c-switch" aria-hidden="true"></span>顯示零數量項目</label>'+
+  '<button type="button" class="expand-all">'+icon('fold')+'<span>全部收合</span></button></div>'
+ const units={'人次':'人次','節':'節數','天':'天數','次':'次數','單位':'單位數','隻':'隻數'}
  function renderLine(l){
-  const {label,n,price,amount,unit,hint,tiers,j}=l
-  const qty=Number.isFinite(n)?count(n)+(unit?' '+unit:''):n==null||n===''?'原單未列數量':esc(n)
-  const detail=qty+(Number.isFinite(price)?' × '+money(price):price==='分級計價'?' · 分級計價':'')
-  const split=(tiers||[]).map(([q,p,share,fee])=>'<div class="tier"><span>'+count(q)+' 人次 × '+money(p)+' × '+count(share)+'%</span><b>'+money(fee)+'</b></div>').join('')
-  return '<div data-item="'+j+'" class="commission-line'+(isZero(l)?' empty-item':'')+'"><div class="c-line"><div><strong>'+esc(label)+'</strong><small>'+detail+'</small></div><b>'+money(amount)+'</b></div>'+
-   (hint?'<div class="c-hint">'+esc(hint)+'</div>':'')+split+'</div>'
+  const {label,n,price,amount,unit,hint,tiers,j,card}=l
+  const numeric=Number.isFinite(n),graded=price==='分級計價'
+  const qty=numeric?count(n):n==null||n===''?'原單未列數量':esc(n)
+  const rate=Number.isFinite(price)?money(price):graded?'分級計價':'未列'
+  const symbol=unit==='人次'?'people':unit==='節'||unit==='天'?'calendar':'count'
+  const unitName=numeric&&units[unit]||'數量'
+  const q='<span class="c-qty"><span class="c-label">'+icon(symbol)+unitName+'</span><span class="c-number"><span class="c-value">'+qty+'</span>'+
+   (numeric&&!card&&unit?'<span class="c-suffix"> '+unit+'</span>':'')+'</span></span>'
+  const r='<span class="c-rate"><span class="c-label">'+icon('price')+(graded?'計價':'單價')+'</span><span class="c-value">'+rate+'</span></span>'
+  const op=numeric&&Number.isFinite(price)?'×':'·'
+  const split=(tiers||[]).map(([q,p,share,fee])=>'<div class="tier"><span><span class="t-qty">'+count(q)+' 人次</span> × <span class="t-rate">'+money(p)+'</span> × '+count(share)+'%</span><b>'+money(fee)+'</b></div>').join('')
+  return '<div data-item="'+j+'" class="commission-line'+(isZero(l)?' empty-item':'')+(amount<0?' negative':'')+(!numeric||graded?' text-value':'')+'">'+
+   '<div class="c-line"><strong>'+esc(label)+'</strong><div class="c-calc">'+q+'<span class="c-times">'+op+'</span>'+r+'</div><b>'+money(amount)+'</b></div>'+
+   (hint?'<div class="c-hint">'+icon('info')+'<span>'+esc(hint)+'</span></div>':'')+split+'</div>'
  }
- function renderLines(list){
+ function renderLines(list,visits=false){
   const zero=list.every(isZero)
   const reason=list.length===1&&list[0].hint?list[0].hint:'本月沒有計薪數量'
-  return (zero?'<div class="no-items">'+esc(reason)+'</div>':'')+list.map(renderLine).join('')
+  const columns='<div class="c-columns"><span>項目</span><span>'+icon(visits?'people':'count')+(visits?'人次':'數量')+'</span><span>'+icon('price')+'單價</span><span>金額</span></div>'
+  return (zero?'<div class="no-items">'+esc(reason)+'</div>':'')+columns+list.map(renderLine).join('')
  }
  function card(lines,seq){
   const part=lines.filter(l=>l.card===seq)
   if(!part.length)return ''
   if(!seq)return renderLines(part)
   const qty=part.every(l=>Number.isFinite(l.n))?count(part.reduce((s,l)=>s+l.n,0))+' 人次':''
-  return '<div class="card-title"><strong>卡序 '+seq+'</strong><span>'+qty+'</span><b>'+money(commissionSum(part))+'</b></div>'+renderLines(part)
+  return '<div class="card-title"><strong>卡序 '+seq+'</strong><span>'+qty+'</span><b>'+money(commissionSum(part))+'</b></div>'+renderLines(part,true)
  }
  function group(k){
   const lines=groups[k]
   if(!lines?.length)return ''
   const detail=k===1?['1','2–6',''].map(s=>card(lines,s)).join(''):renderLines(lines)
-  return '<details class="g g'+k+'"'+(expanded?' open':'')+'><summary><i aria-hidden="true">0'+(k+1)+'</i><strong>'+names[k]+'</strong><b>'+money(commissionSum(lines))+'</b>'+icon('right')+'</summary><div class="group-content">'+detail+'</div></details>'
+  const sub=commissionSum(lines)
+  return '<details class="g g'+k+(sub<0?' negative':'')+'" open><summary>'+icon('right')+'<strong>'+names[k]+'</strong><b>'+money(sub)+'</b></summary><div class="group-content">'+detail+'</div></details>'
  }
  const contents=[[0,1],[2,3,4,5]].map(keys=>'<div class="stack">'+keys.map(group).join('')+'</div>').join('')
  const sum='<div class="commission-total"><span>'+(recorded?'原單項目小計':'門診與醫令小計')+'</span><b>'+money(total)+'</b></div>'
- return sec(title+tools+'<div class="groups">'+contents+'</div>'+sum,'commission-book'+(recorded?' recorded':''))
+ return sec(tools+'<div class="groups">'+contents+'</div>'+sum,'commission-book'+(recorded?' recorded':''))
 }
 function bindCommission(scope){
  const book=scope.querySelector('.commission-book:not(.masked)')
  if(!book||book.dataset.ready)return
  book.dataset.ready='true'
+ bindCommissionReading(book)
  const toggle=book.querySelector('.expand-all'),zero=book.querySelector('.show-zero')
  const groups=[...book.querySelectorAll('details.g')],all=book.querySelectorAll('.commission-line').length
  const update=()=>{
   const open=groups.every(g=>g.open)
-  toggle.textContent=open?'全部收合':'全部展開'
+  toggle.querySelector('span').textContent=open?'全部收合':'全部展開'
   toggle.setAttribute('aria-expanded',String(open))
  }
  function filter(){
@@ -1047,7 +1091,7 @@ function adminCommissionPanel(v){
 }
 function adminCommissionSheet(a){
  return '<div class="detail-header" tabindex="-1"><strong>'+esc(a.name)+'</strong><span>開診 '+a.sessions+' 診</span><span>實看 '+a.real.toLocaleString('zh-TW')+' 人次</span><span>協助開單 '+a.assists.toLocaleString('zh-TW')+' 人次</span>'+
-  '<button type="button" class="back-roster">返回名單</button></div>'+trialCommission(a,true)
+  '<button type="button" class="back-roster">返回名單</button></div>'+trialCommission(a)
 }
 function adminCommissionAdjust(v,a){
  const entry=verifiedAdminParts(v,a),p=entry?.parts,ready=Number.isFinite(entry?.net)
@@ -1109,7 +1153,7 @@ function trialPage(t,n){
  const info='<p class="trial-guide">依截止日累計，整月加扣款只計一次。診所更新後會自動重算，實領以正式薪資單為準。</p>'
  const extra=(t.estimate?personalAmounts(t,ready):'')+breakdown+info
  if(!t.commission)return picker()+hero+extra
- return '<div class="commission-layout"><div class="pay-overview">'+picker()+hero+'</div>'+trialCommission(t,window.matchMedia('(min-width:940px)').matches)+'<div class="pay-other">'+extra+'</div></div>'
+ return '<div class="commission-layout"><div class="pay-overview">'+picker()+hero+'</div>'+trialCommission(t)+'<div class="pay-other">'+extra+'</div></div>'
 }
 function welcomeDoctor(){
  return sec('<div class="welcome-art">'+pic(5,false)+'</div><div class="identity">'+icon('check')+'已驗證本人 Gmail</div>'+
@@ -1187,7 +1231,7 @@ function notify(msg){
  banner.textContent=msg;banner.hidden=!msg
  root.style.setProperty('--notice-height',banner.offsetHeight+'px')
 }
-function logout(){if(!demo)forgetLogin();epoch++;state=null;id=ym=editorMonth='';hide=false;mode='all';go(1)}
+function logout(){if(!demo)forgetLogin();epoch++;state=null;id=ym=editorMonth='';hide=false;mode='all';commissionChoice='';go(1)}
 let epoch=0
 async function call(cmd=null,target=page,role){
  if(busy)return
